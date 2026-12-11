@@ -1,6 +1,14 @@
 # -*- coding: utf-8 -*-
 """
-JP-PDF EDITOR  v1.2.1  -  설치 없이 쓰는 오프라인 PDF 편집기 (레이어 방식)
+JP-PDF EDITOR  v2.0  -  설치 없이 쓰는 오프라인 PDF 편집기 (레이어 방식)
+
+ v2.0 변경 (화면 전면 개편, 편집 기능은 그대로)
+ * "Clean Studio" 디자인: 흰 상단 명령 바 + 회색 바탕 위에 떠 있는 둥근 카드
+   (도구 레일 · 페이지 패널 · 속성 카드 · 레이어 카드), 강조색 인디고, 선 아이콘 55개
+ * 속성 패널은 선택한 개체(없으면 현재 도구)에 맞는 섹션만 표시 (텍스트 / 형광펜 / 도형)
+ * 색상 스와치·슬라이더·토글·세그먼트, 레이어 행의 눈(표시/숨김)·⋯ 메뉴, 단축키 도움말 팝오버
+ * 도구 단축키 V(선택) H(화면 이동) T(텍스트) M(형광펜) S(도형)
+ * 화면 부품은 jp_ui.py (아이콘 SVG 내장, PyMuPDF로 그림 - 추가 라이브러리 없음)
 
  v1.2.1 변경
  * 작은 모니터·화면 배율 125%/150%에서 화면이 잘리던 문제 수정
@@ -33,7 +41,7 @@ import json
 import copy
 import zipfile
 import tkinter as tk
-from tkinter import ttk, filedialog, messagebox, simpledialog, colorchooser
+from tkinter import ttk, filedialog, messagebox, colorchooser
 from tkinter import font as tkfont
 
 try:
@@ -41,14 +49,111 @@ try:
 except ImportError:  # 구버전 호환
     import fitz
 
+import jp_ui as ui      # v2.0 화면 부품 (색·글꼴·아이콘·위젯)
+
 APP_TITLE = "JP-PDF EDITOR"
-APP_VERSION = "1.2.1"
+APP_VERSION = "2.0.0"
 PROJ_EXT = ".pdfedit"
-THUMB_W, THUMB_H = 110, 140
-PAD = 12
+THUMB_W, THUMB_H = 124, 170     # 썸네일 최대 크기 (배율 100% 기준 px)
+THUMB_NARROW = (100, 138)       # 좁은 창(폭 1280 미만)의 썸네일 최대 크기
+PAD = 24                        # 캔버스 위·아래·옆 여백 (배율 100% 기준 px)
 UNDO_LIMIT = 40
 TEXT_PAD = 2
-HANDLE_R = 5
+HANDLE_R = 4                    # 선택 핸들 8x8 의 반
+SEL_GAP = 4                     # 선택 틀은 개체 경계보다 4px 바깥
+SHADOW_OFF = ((-3, 1, 3, 5), (-2, 0, 2, 3), (-1, -1, 1, 1))     # 페이지 그림자 3겹 (바깥 -> 안)
+HANDLE_DIR = {"nw": (-1, -1), "n": (0, -1), "ne": (1, -1), "e": (1, 0),
+              "se": (1, 1), "s": (0, 1), "sw": (-1, 1), "w": (-1, 0)}
+
+# 도구 레일: (값, 아이콘, 툴팁, 단축키)
+TOOLS = [("select", "select", "선택/편집", "V"), ("hand", "hand", "화면 이동", "H"),
+         ("text", "text", "텍스트", "T"), ("highlight", "highlighter", "형광펜", "M"),
+         ("shape", "shape", "도형", "S")]
+TOOL_KEYS = {"v": "select", "h": "hand", "t": "text", "m": "highlight", "s": "shape"}
+# Windows 키 번호: V H T M S (자판 배열과 무관. 한글 입력 상태는 ImeGuard 가 IME 문맥을 떼어 이 키로 들어옴)
+TOOL_KEYCODES = {86: "select", 72: "hand", 84: "text", 77: "highlight", 83: "shape"}
+# 색상 스와치 팔레트 (명세 3.7, None = '없음')
+PAL_STROKE = ["#1F2937", "#DC2626", "#E8590C", "#F59E0B", "#059669", "#2563EB", "#4F46E5", "#FFFFFF"]
+PAL_TEXT = ["#000000", "#DC2626", "#E8590C", "#F59E0B", "#059669", "#2563EB", "#4F46E5", "#FFFFFF"]
+PAL_FILL = [None, "#FFFFFF", "#1F2937", "#DC2626", "#E8590C", "#F59E0B", "#059669", "#2563EB"]
+PAL_BG = ["#FFFFFF", "#FFF59D", "#FEE2E2", "#FFEDD5", "#D1FAE5", "#DBEAFE", "#EEF2FF", "#E5E7EB"]
+PAL_HL = ["#FFE34D", "#A3E635", "#5EEAD4", "#7DD3FC", "#F9A8D4", "#FDBA74", "#C4B5FD", "#D1D5DB"]
+# 단축키 도움말 (v1.2.1 [조작] 문구 + 새 단축키)
+# (설명, 키) - 팝오버에서 2열 표로 보인다
+HELP_LINES = [("텍스트 넣기", "클릭 후 바로 입력"),
+              ("텍스트 입력 확정", "Ctrl+Enter · 바깥 클릭"),
+              ("텍스트 내용 수정", "더블클릭"),
+              ("텍스트 글자 크기", "핸들 끌기"),
+              ("개체 이동 · 크기", "드래그 · 핸들"),
+              ("선택 개체 삭제", "Delete"),
+              ("미세 이동 (Shift = 10pt)", "방향키"),
+              ("캡처 이미지 붙여넣기", "Win+Shift+S → Ctrl+V"),
+              ("선택 · 화면 이동 · 텍스트", "V · H · T"),
+              ("형광펜 · 도형", "M · S"),
+              ("이전 · 다음 페이지", "PgUp · PgDn"),
+              ("열기 · 저장", "Ctrl+O · Ctrl+S"),
+              ("실행 취소 · 복제", "Ctrl+Z · Ctrl+D")]
+
+
+class ImeGuard:
+    """Windows 한국어 입력기: 메인 창에서 글 입력 칸이 아닌 곳(캔버스·목록 등)에 초점이 있으면
+    창의 IME 문맥을 떼어 둔다 -> '한글' 상태에서도 V·H·T·M·S 키가 조합되지 않고 단축키로 들어온다.
+    글 입력 칸(Entry·Text·Spinbox)에 초점이 가면 기본 문맥을 다시 붙여 한글 입력은 그대로 된다.
+    (Tk는 키 입력을 최상위 창 HWND 하나로 받으므로 그 창들의 문맥만 바꾼다. 대화상자는 별도 창이라 영향 없음)"""
+    TEXT_CLASSES = ("Entry", "Text", "Spinbox", "TEntry", "TCombobox", "TSpinbox")
+
+    def __init__(self, top):
+        self.top = top
+        self.ok = False
+        self.attached = True
+        if not sys.platform.startswith("win"):
+            return
+        try:
+            import ctypes
+            from ctypes import wintypes
+            imm = ctypes.windll.imm32
+            imm.ImmAssociateContextEx.argtypes = [wintypes.HWND, ctypes.c_void_p, wintypes.DWORD]
+            imm.ImmAssociateContextEx.restype = wintypes.BOOL
+            self.imm = imm
+            self.ok = True
+        except Exception:
+            self.ok = False
+
+    def _hwnds(self):
+        try:
+            return [int(self.top.wm_frame(), 16), self.top.winfo_id()]
+        except (tk.TclError, ValueError):
+            return []
+
+    def set(self, attach):
+        if not self.ok or attach == self.attached:
+            return
+        for h in self._hwnds():
+            try:
+                self.imm.ImmAssociateContextEx(h, None, 0x10 if attach else 0)    # 0x10 = IACE_DEFAULT
+            except Exception:
+                pass
+        self.attached = attach
+
+    def sync(self, widget=None):
+        """초점 위젯에 맞춰 붙이거나 뗀다 (widget=None: 지금 초점)"""
+        if not self.ok:
+            return
+        w = widget
+        if w is None:
+            try:
+                w = self.top.focus_get()
+            except (KeyError, tk.TclError):
+                return
+        if w is None or not isinstance(w, tk.Misc):
+            return
+        try:
+            if w.winfo_toplevel() is not self.top:
+                return                      # 다른 창(대화상자·메뉴)은 그 창의 문맥을 그대로 쓴다
+            cls = w.winfo_class()
+        except tk.TclError:
+            return
+        self.set(cls in self.TEXT_CLASSES)
 
 
 def resource_path(name):
@@ -280,12 +385,10 @@ LINE_KINDS = ("line", "arrow", "darrow")
 ARROW_KINDS = ("arrow", "darrow")
 KIND_LABEL = {"text": "텍스트", "rect": "사각형", "rrect": "둥근 사각형", "oval": "원", "triangle": "삼각형",
               "line": "직선", "arrow": "화살표", "darrow": "양쪽 화살표", "highlight": "형광펜", "image": "이미지"}
-KIND_ICON = {"text": "T", "rect": "▭", "rrect": "▢", "oval": "◯", "triangle": "△", "line": "╱",
-             "arrow": "➜", "darrow": "↔", "highlight": "▬", "image": "▣"}
-# '도형 그리기' 도구 아래에서 고르는 도형 (순서 = 화면 표시 순서)
-SHAPE_TYPES = [("rect", "▭ 사각형"), ("rrect", "▢ 둥근 사각형"), ("oval", "◯ 원 / 타원"),
-               ("triangle", "△ 삼각형"), ("line", "╱ 직선"), ("arrow", "➜ 화살표"),
-               ("darrow", "↔ 양쪽 화살표")]
+# '도형' 도구의 도형 종류 (순서 = 속성 카드 '종류' 세그먼트 순서, 값 = 아이콘 이름)
+SHAPE_TYPES = [("rect", "사각형"), ("rrect", "둥근 사각형"), ("oval", "원 / 타원"),
+               ("triangle", "삼각형"), ("line", "직선"), ("arrow", "화살표"),
+               ("darrow", "양쪽 화살표")]
 RRECT_RADIUS = 0.2          # 둥근 사각형 모서리 반경 (짧은 변 대비 비율)
 # 텍스트 굵기: 글자 외곽선 두께 (글자 크기 대비 비율) - 어떤 글꼴이든 굵게 만들 수 있다
 WEIGHTS = [("보통", 0.0), ("약간 굵게", 0.025), ("굵게", 0.05), ("아주 굵게", 0.09)]
@@ -760,142 +863,6 @@ def screen_work_area(root):
     return 0, 0, root.winfo_screenwidth(), root.winfo_screenheight() - 60
 
 
-class FlowBar(ttk.Frame):
-    """버튼 줄: pack(side="left")로 넣은 위젯을 그대로 늘어놓되, 폭이 모자라면 다음 줄로 넘긴다.
-    (작은 모니터나 화면 배율 125%·150%에서 위쪽 버튼 줄 오른쪽 끝 '실행취소' 등이 잘리던 문제)"""
-
-    def __init__(self, master, **kw):
-        super().__init__(master, **kw)
-        self._items = None
-        self._last_w = None
-        self.bind("<Configure>", self._layout)
-
-    def _collect(self):
-        items = []
-        for w in self.pack_slaves():
-            info = w.pack_info()
-            pv = info.get("padx", 0)
-            pv = pv if isinstance(pv, (tuple, list)) else self.tk.splitlist(str(pv))
-            px = [int(float(str(v))) for v in pv] or [0]
-            items.append((w, px[0], px[-1], info.get("fill") in ("y", "both")))
-            w.pack_forget()
-        self._items = items
-
-    def _layout(self, _e=None):
-        if self._items is None:
-            self._collect()
-        width = self.winfo_width()
-        if width <= 1 or width == self._last_w or not self._items:
-            return
-        self._last_w = width
-        rows, x = [[]], 0
-        for item in self._items:
-            w, l, r, _fy = item
-            need = l + w.winfo_reqwidth() + r
-            if x + need > width and rows[-1]:
-                rows.append([])
-                x = 0
-            rows[-1].append((item, x))
-            x += need
-        y = 0
-        for row in rows:
-            h = max(it[0].winfo_reqheight() for it, _x in row)
-            for (w, l, _r, fy), x in row:
-                if fy:
-                    w.place(x=x + l, y=y, height=h)
-                else:
-                    w.place(x=x + l, y=y + (h - w.winfo_reqheight()) // 2)
-            y += h + 2
-        self.configure(height=y)
-
-
-class ScrollFrame(ttk.Frame):
-    """세로 스크롤 영역 (내용은 .body 에 넣는다).
-    공간이 넉넉하면 내용이 영역 높이만큼 늘어나고, 모자라면 스크롤바가 나타나 마우스 휠로 내려 볼 수 있다.
-    (화면 배율 125%·150%나 세로가 낮은 화면에서 오른쪽 속성 패널 아래쪽이 잘리던 문제)"""
-
-    def __init__(self, master, step=20, measure=None):
-        super().__init__(master)
-        self.measure = measure          # 필요한 내용 높이를 직접 셀 함수 (없으면 내용의 요청 높이)
-        self.canvas = tk.Canvas(self, width=1, height=1, highlightthickness=0, bd=0,
-                                yscrollincrement=step, takefocus=0)
-        bg = ttk.Style().lookup("TFrame", "background")
-        if bg:
-            self.canvas.configure(bg=bg)
-        self.vsb = ttk.Scrollbar(self, orient="vertical", command=self.canvas.yview)
-        self.canvas.configure(yscrollcommand=self.vsb.set)
-        self.canvas.grid(row=0, column=0, sticky="nsew")
-        self.vsb.grid(row=0, column=1, sticky="ns")
-        self.vsb.grid_remove()
-        self.rowconfigure(0, weight=1)
-        self.columnconfigure(0, weight=1)
-        self.body = ttk.Frame(self.canvas)
-        self._win = self.canvas.create_window(0, 0, window=self.body, anchor="nw")
-        self._last = None
-        self._acc = 0
-        self._tag = "ScrollFrame%d" % id(self)
-        self.canvas.bind("<Configure>", self._relayout)
-        self.body.bind("<Configure>", self._relayout)
-        self.bind_class(self._tag, "<MouseWheel>", self._on_wheel)
-        self.bind_class(self._tag, "<Button-4>", lambda e: self._on_wheel(e, 120))
-        self.bind_class(self._tag, "<Button-5>", lambda e: self._on_wheel(e, -120))
-
-    def content_width(self):
-        """내용이 잘리지 않는 폭 (스크롤바 포함)"""
-        return self.body.winfo_reqwidth() + self.vsb.winfo_reqwidth()
-
-    def refresh(self):
-        self._last = None
-        self._relayout()
-
-    def _relayout(self, event=None):
-        c = self.canvas
-        bw = self.body.winfo_reqwidth()
-        bh = self.measure() if self.measure else self.body.winfo_reqheight()
-        if int(float(c.cget("width"))) != bw:
-            c.configure(width=bw)                       # 패널이 요청하는 폭 = 내용 폭
-        cw, ch = c.winfo_width(), c.winfo_height()
-        if ch <= 1:
-            return
-        h = max(ch, bh)
-        state = (cw, h, bh > ch)
-        if state == self._last:
-            return
-        self._last = state
-        c.itemconfigure(self._win, width=cw, height=h)
-        c.configure(scrollregion=(0, 0, cw, h))
-        if bh > ch:
-            self.vsb.grid()
-        else:
-            self.vsb.grid_remove()
-            c.yview_moveto(0)
-
-    def watch(self):
-        """영역 안 위젯 위에서 마우스 휠을 굴리면 영역이 스크롤되게 한다 (위젯을 다 만든 뒤 호출).
-        목록(Treeview)과 그 스크롤바는 제 스크롤을 그대로 쓴다."""
-        def add(w):
-            if not isinstance(w, (ttk.Treeview, ttk.Scrollbar)) or w is self.vsb:
-                tags = w.bindtags()
-                if self._tag not in tags:
-                    w.bindtags((tags[0], self._tag) + tags[1:])     # 클래스 바인딩보다 먼저
-            for ch in w.winfo_children():
-                add(ch)
-        add(self)
-
-    def _on_wheel(self, e, delta=None):
-        if not self.vsb.winfo_ismapped():
-            return None                                 # 다 보이면 원래 동작 그대로
-        w = e.widget
-        if isinstance(w, (ttk.Combobox, ttk.Spinbox)) and w.focus_get() is w:
-            return None                                 # 입력 중인 값 칸은 휠로 값 변경 (원래 동작)
-        self._acc += e.delta if delta is None else delta
-        n = int(self._acc / 120)
-        if n:
-            self._acc -= n * 120
-            self.canvas.yview_scroll(-n * 3, "units")
-        return "break"
-
-
 # ============================================================
 #  보조 대화상자
 # ============================================================
@@ -903,46 +870,62 @@ class ScrollFrame(ttk.Frame):
 CURRENT_DOC = "\0current"
 
 
-class MergeDialog(tk.Toplevel):
+class MergeDialog(ui.Dialog):
     """여러 PDF를 순서 지정해서 하나로 병합"""
 
     def __init__(self, app):
-        super().__init__(app)
+        ui.Dialog.__init__(self, app, APP_TITLE, heading="PDF 병합",
+                           sub="여러 PDF를 순서대로 이어 붙여 새 PDF 1개로 저장합니다.")
         self.app = app
-        self.title("PDF 병합")
-        self.transient(app)
-        self.geometry("620x400")
         self.files = []
-        fr = ttk.Frame(self)
-        fr.pack(fill="both", expand=True, padx=10, pady=10)
-        self.lb = tk.Listbox(fr, selectmode="extended")
-        sb = ttk.Scrollbar(fr, command=self.lb.yview)
+        P = ui.px
+        fr = tk.Frame(self.body, bg=ui.PANEL)
+        fr.pack(fill="both", expand=True)
+        box = ui.RoundPanel(fr, fill=ui.PANEL, stroke=ui.BORDER, radius=8, width=440, height=250)
+        box.pack(side="left", fill="both", expand=True)
+        self.lb = tk.Listbox(box.body, selectmode="extended", bd=0, highlightthickness=0, relief="flat",
+                             font=ui.font(14), fg=ui.TEXT, bg=ui.PANEL, selectbackground=ui.TINT,
+                             selectforeground=ui.ACCENT, activestyle="none", selectborderwidth=0)
+        sb = ui.Scrollbar(box.body, command=self.lb.yview)
         self.lb.config(yscrollcommand=sb.set)
-        self.lb.pack(side="left", fill="both", expand=True)
-        sb.pack(side="left", fill="y")
-        col = ttk.Frame(fr)
-        col.pack(side="left", padx=8, fill="y")
-        for text, cmd in [("파일 추가…", self.add), ("제거", self.remove),
-                          ("▲ 위로", lambda: self.move(-1)), ("▼ 아래로", lambda: self.move(1))]:
-            ttk.Button(col, text=text, command=cmd, width=12).pack(pady=3)
-        bar = ttk.Frame(self)
-        bar.pack(pady=(0, 10))
-        ttk.Button(bar, text="병합하여 저장…", command=self.merge).pack(side="left", padx=4)
-        ttk.Button(bar, text="닫기", command=self.destroy).pack(side="left", padx=4)
+        sb.pack(side="right", fill="y")
+        self.lb.pack(side="left", fill="both", expand=True, padx=(P(6), 0), pady=P(4))
+        self.empty = tk.Label(box.body, text="'파일 추가…'로 병합할 PDF를 넣으세요\n(위에서부터 순서대로 이어 붙입니다)",
+                              font=ui.font(13), fg=ui.MUTED, bg=ui.PANEL, justify="center")
+        col = tk.Frame(fr, bg=ui.PANEL)
+        col.pack(side="left", fill="y", padx=(P(12), 0))
+        for text, icon, cmd in [("파일 추가…", "plus", self.add), ("제거", "trash", self.remove),
+                                ("위로", "move-up", lambda: self.move(-1)),
+                                ("아래로", "move-down", lambda: self.move(1))]:
+            ui.Button(col, text=text, icon=icon, kind="secondary", command=cmd, min_width=128,
+                      anchor="w").pack(anchor="w", pady=(0, P(8)))
+        self.button("병합하여 저장…", self.merge, kind="primary", icon="merge")
+        self.button("닫기", self.destroy)
         if app.doc is not None:
             self.files.append(CURRENT_DOC)
             self.lb.insert("end", "(현재 편집 중인 문서 - 레이어 포함)")
+        self._sync_empty()
+        self.show(modal=False)
+
+    def _sync_empty(self):
+        """목록이 비었으면 가운데에 안내 글"""
+        if self.files:
+            self.empty.place_forget()
+        else:
+            self.empty.place(relx=0.5, rely=0.5, anchor="center")
 
     def add(self):
         for p in filedialog.askopenfilenames(parent=self, title="병합할 PDF 선택",
                                              filetypes=[("PDF", "*.pdf")]):
             self.files.append(p)
             self.lb.insert("end", p)
+        self._sync_empty()
 
     def remove(self):
         for i in reversed(self.lb.curselection()):
             self.lb.delete(i)
             del self.files[i]
+        self._sync_empty()
 
     def move(self, d):
         sel = list(self.lb.curselection())
@@ -993,9 +976,11 @@ class PDFEditor(tk.Tk):
         super().__init__()
         self.title(APP_TITLE)
         self.ui = max(1.0, self.winfo_fpixels("1i") / 96.0)     # 화면 배율 (125% -> 1.25)
+        ui.init(self, self.ui)                                  # 새 테마: 글꼴·아이콘·스타일 (배율 반영)
         self._fit_window()
         try:
             self.iconbitmap(resource_path("jp_pdf.ico"))
+            self.iconbitmap(default=resource_path("jp_pdf.ico"))   # 보조 대화상자에도 같은 아이콘
         except Exception:
             pass
 
@@ -1021,10 +1006,15 @@ class PDFEditor(tk.Tk):
         self._clip = None
         self._paste_n = 0
         self._ed = None                # 페이지 위 텍스트 입력 중인 상태 (인라인 편집기)
+        self._props_state = None       # 속성 카드에 지금 보이는 섹션
+        self._fit_mode = False         # 지금 배율이 '너비 맞춤'으로 정해졌나 (좁은 창 전환 때 다시 맞춤)
+        self._layout_ready = False     # 첫 배치(_init_layout) 뒤부터 창 폭으로 좁은 창 판단
+        self._thumb_reload_job = None
+        self._applied_narrow = None    # 썸네일·너비 맞춤까지 반영된 좁은 창 상태
 
         self.fonts = FONTS
         self.tool = tk.StringVar(value="select")
-        self.shape_var = tk.StringVar(value="rect")      # '도형 그리기' 하위 도형
+        self.shape_var = tk.StringVar(value="rect")      # '도형' 도구의 도형 종류
         self.weight_var = tk.StringVar(value=WEIGHT_NAMES[0])
         self.keep_tool = tk.BooleanVar(value=False)
         default_font = default_spec().label
@@ -1036,9 +1026,10 @@ class PDFEditor(tk.Tk):
         self.width_var = tk.DoubleVar(value=2.0)
         self.opacity_var = tk.IntVar(value=100)
         self.hl_opacity_var = tk.IntVar(value=40)
-        self.colors = {"text": "#000000", "text_bg": "#FFFF99", "hl": "#FFFF00",
-                       "stroke": "#FF0000", "fill": "#FFFFFF"}
-        self.color_btns = {}
+        # 기본색은 스와치 팔레트 안의 색 (형광펜 기본 #FFE34D - 명세 2.6)
+        self.colors = {"text": "#000000", "text_bg": "#FFF59D", "hl": "#FFE34D",
+                       "stroke": "#DC2626", "fill": "#FFFFFF"}
+        self.swatches = {}             # 색 키 -> 스와치 줄 (v1.2.1의 색 버튼 color_btns 대신)
 
         self._build_menu()
         self._build_ui()
@@ -1048,6 +1039,8 @@ class PDFEditor(tk.Tk):
             v.trace_add("write", self.on_prop_var)
         self.protocol("WM_DELETE_WINDOW", self.on_close)
         self.update_title()
+        self.ime = ImeGuard(self)
+        self.bind("<FocusIn>", lambda e: self.ime.sync(), add="+")
         self.after(300, self._init_layout)
         if initial and os.path.isfile(initial):
             self.after(200, lambda: self.open_path(initial))
@@ -1059,7 +1052,7 @@ class PDFEditor(tk.Tk):
         x0, y0, aw, ah = screen_work_area(self)
         fw, fh = int(20 * s), int(70 * s)               # 창 테두리 + 제목 표시줄 + 메뉴 여유
         w, h = int(1420 * s), int(900 * s)
-        self.minsize(min(int(1040 * s), aw - fw), min(620, ah - fh))
+        self.minsize(min(int(1040 * s), aw - fw), min(int(620 * s), ah - fh))     # 최소 크기도 배율만큼
         if w + fw <= aw and h + fh <= ah:
             self.geometry("%dx%d+%d+%d" % (w, h, x0 + (aw - w - fw) // 2, y0 + (ah - h - fh) // 2))
         else:
@@ -1070,281 +1063,917 @@ class PDFEditor(tk.Tk):
                 pass
 
     def _init_layout(self):
-        """창이 뜬 뒤 오른쪽 패널 폭을 내용이 가로로 잘리지 않는 폭(기본 300, 화면 배율 반영) 이상으로 맞춘다.
-        (예전에는 sash_place로 옮겼는데, Tk가 곧바로 최소 폭으로 되돌려 오른쪽 글자가 잘렸다)"""
+        """창이 뜬 뒤 상단 바·오른쪽 열 배치를 한 번 더 맞춘다 (좁은 창 판단도 이때 처음 한다)"""
         try:
-            s = self.ui
-            rw = max(int(300 * s), self.right_panel.content_width())
-            if self.paned.winfo_width() - int(250 * s) - rw >= int(420 * s):
-                self.paned.paneconfigure(self.right_panel, width=rw)
+            self.update_idletasks()
         except tk.TclError:
-            pass
+            return
+        self._layout_ready = True
+        self._check_narrow(self.winfo_width())
+        self._layout_topbar()
+        self._layout_right()
+        self.ime.sync()
 
     # ---------------------------------------------------------- UI 구성
     def _build_menu(self):
-        mb = tk.Menu(self)
-        f = tk.Menu(mb, tearoff=0)
-        f.add_command(label="새 PDF (빈 A4)", command=self.new_doc)
-        f.add_command(label="열기…  (Ctrl+O)", command=self.open_dialog)
-        f.add_separator()
-        f.add_command(label="저장  (Ctrl+S)", command=self.save)
-        f.add_command(label="PDF로 저장… (레이어 합침)", command=self.save_as_pdf)
-        f.add_command(label="작업 파일(.pdfedit)로 저장… (레이어 유지)", command=self.save_project_as)
-        f.add_separator()
-        f.add_command(label="종료", command=self.on_close)
-        mb.add_cascade(label="파일", menu=f)
-        e = tk.Menu(mb, tearoff=0)
-        e.add_command(label="실행 취소  (Ctrl+Z)", command=self.undo)
-        e.add_separator()
-        e.add_command(label="선택 개체 복사  (Ctrl+C)", command=self.copy_obj)
-        e.add_command(label="붙여넣기 - 개체 또는 캡처 이미지  (Ctrl+V)", command=self.paste_obj)
-        e.add_command(label="선택 개체 복제  (Ctrl+D)", command=self.duplicate_obj)
-        e.add_command(label="선택 개체 삭제  (Delete)", command=self.delete_obj)
-        mb.add_cascade(label="편집", menu=e)
-        p = tk.Menu(mb, tearoff=0)
-        p.add_command(label="PDF 병합 (여러 파일 → 1개)…", command=lambda: MergeDialog(self))
-        p.add_command(label="분할 / 추출…", command=self.split_dialog)
-        mb.add_cascade(label="도구", menu=p)
-        h = tk.Menu(mb, tearoff=0)
-        h.add_command(label="정보", command=self.show_about)
-        mb.add_cascade(label="도움말", menu=h)
-        self.config(menu=mb)
+        """상단 바 텍스트 메뉴 (v1.2.1 메뉴 그대로 - 명세 6). 항목은 열 때마다 _menu_def()로 만든다
+        (문서·선택 상태에 따라 비활성 표시)"""
+        self.menu_keys = ("파일", "편집", "도구", "도움말")
+
+    @property
+    def menu_items(self):
+        return dict((k, self._menu_def(k)) for k in self.menu_keys)
+
+    def _menu_def(self, key):
+        """메뉴 항목: (글, 아이콘, 단축키, 명령[, 비활성]) / None=구분선"""
+        d = self.doc is not None
+        o = self.sel_obj() if d else None
+        if key == "파일":
+            return [("새 PDF (빈 A4)", "page-blank", "", self.new_doc),
+                    ("열기…", "open", "Ctrl+O", self.open_dialog),
+                    ("저장", "save", "Ctrl+S", self.save, not d),
+                    None,
+                    ("PDF로 저장… (레이어 합침)", "save-pdf", "", self.save_as_pdf, not d),
+                    ("작업 파일(.pdfedit)로 저장… (레이어 유지)", "save-project", "", self.save_project_as, not d),
+                    None,
+                    ("종료", "close", "", self.on_close)]
+        if key == "편집":
+            return [("실행 취소", "undo", "Ctrl+Z", self.undo, not self.undo_stack),
+                    None,
+                    ("선택 개체 복사", "copy", "Ctrl+C", self.copy_obj, o is None),
+                    ("붙여넣기 - 개체 또는 캡처 이미지", "paste", "Ctrl+V", self.paste_obj, not d),
+                    ("선택 개체 복제", "duplicate", "Ctrl+D", self.duplicate_obj, o is None),
+                    ("선택 개체 삭제", "trash", "Delete", self.delete_obj, o is None)]
+        if key == "도구":
+            return [("PDF 병합 (여러 파일 → 1개)…", "merge", "", lambda: MergeDialog(self)),
+                    ("분할 / 추출…", "split", "", self.split_dialog, not d)]
+        return [("단축키 도움말", "help", "", lambda: self.show_help()),
+                ("정보", "file", "", self.show_about)]
 
     def show_about(self):
         messagebox.showinfo(
             "정보", "%s  v%s\n\n설치 없이 실행하는 오프라인 PDF 편집기\n"
-                    "· 텍스트(페이지 위 바로 입력·굵기)/형광펜/도형/캡처 이미지 레이어 편집\n· 페이지 분할·병합·삭제·추가·순서 변경\n\n"
+                    "· 텍스트(페이지 위 바로 입력·굵기)/형광펜/도형/캡처 이미지 레이어 편집\n· 페이지 분할·병합·삭제·추가·순서 변경\n"
+                    "· v2.0 새 화면 (Clean Studio): 도구 레일·카드 패널, 도구 단축키 V·H·T·M·S\n\n"
                     "PDF 엔진: PyMuPDF" % (APP_TITLE, APP_VERSION), parent=self)
 
-    def _build_ui(self):
-        s = self.ui
-        main = tk.PanedWindow(self, orient="horizontal", sashwidth=6, sashrelief="raised", bd=0)
-        main.pack(fill="both", expand=True)
-        self.paned = main
+    def show_help(self, anchor=None, beside=False):
+        """단축키 도움말 팝오버 (명세 3.12). beside=True: 도구 레일 '?' 오른쪽 (열린 동안 '?' 활성)"""
+        if beside:
+            self.rail.set_bottom_on(True)
+            p = ui.Popover(self, "단축키 도움말", HELP_LINES, on_close=lambda: self.rail.set_bottom_on(False))
+            p.show_beside(anchor or self.rail, gap=8, valign="bottom")    # 레일에서 8 떨어져
+        else:
+            p = ui.Popover(self, "단축키 도움말", HELP_LINES)
+            p.show_below(anchor or self.menu_btn["도움말"])
+        return p
 
-        # ---- 왼쪽: 썸네일 + 페이지 버튼
-        left = ttk.Frame(main)
-        main.add(left, minsize=int(210 * s), width=int(250 * s), stretch="never")
-        style = ttk.Style()
-        style.configure("Thumb.Treeview", rowheight=THUMB_H + 12,
-                        background="#c9c9c9", fieldbackground="#c9c9c9")
-        style.map("Thumb.Treeview", background=[("selected", "#3a6ea5")])
-        # 페이지 버튼을 먼저 아래에 붙여야 썸네일 목록(요청 높이가 큼)에 밀려 사라지지 않는다
-        pb = ttk.LabelFrame(left, text="페이지 편집 (Ctrl/Shift로 다중 선택)")
-        pb.pack(side="bottom", fill="x", padx=4, pady=4)
-        tf = ttk.Frame(left)
-        tf.pack(fill="both", expand=True)
-        self.tree = ttk.Treeview(tf, show="tree", selectmode="extended", style="Thumb.Treeview", height=3)
-        self.tree.column("#0", width=200)
-        tsb = ttk.Scrollbar(tf, command=self.tree.yview)
-        self.tree.config(yscrollcommand=tsb.set)
-        self.tree.pack(side="left", fill="both", expand=True)
-        tsb.pack(side="left", fill="y")
+    @staticmethod
+    def _mark_open(btn, on):
+        """메뉴를 연 버튼의 눌림 표시 (글 버튼은 누름색, 아이콘 버튼은 눌림 모양 - 명세 3.10)"""
+        if btn.text:
+            btn.set_on(on)
+        else:
+            btn.set_open(on)
+
+    def _popup_menu(self, btn, items, align="left"):
+        """버튼 아래에 드롭다운 메뉴 (열려 있는 동안 버튼은 눌린 모양)"""
+        self._mark_open(btn, True)
+        m = ui.Menu(self, items, on_close=lambda: self._mark_open(btn, False))
+        m.show_below(btn, align)
+        return m
+
+    def open_menu(self, key):
+        return self._popup_menu(self.menu_btn[key], self._menu_def(key))
+
+    def zoom_menu(self):
+        cur = "%d%%" % round(self.zoom * 100)
+        items = [("%d%%" % z, None, "", (lambda z=z: self.set_zoom(z / 100.0)))
+                 for z in (50, 75, 100, 125, 150, 200, 300, 400)]
+        items += [None, ("너비 맞춤", "fit-width", "", self.fit_width)]
+        btn = self.zoom_lbl
+        self._mark_open(btn, True)
+        m = ui.Menu(self, items, min_width=150, checked=cur, on_close=lambda: self._mark_open(btn, False))
+        m.show_below(btn)
+        return m
+
+    def pages_add_menu(self):
+        d = self.doc is None
+        return self._popup_menu(self.btn_padd, [
+            ("빈 페이지 추가", "page-blank", "", self.insert_blank, d),
+            ("이미지 추가", "image", "", self.insert_images, d),
+            ("PDF 삽입(선택 뒤)", "file-pdf-insert", "", lambda: self.insert_pdfs("after"), d),
+            ("PDF 붙이기(맨 끝)", "merge", "", lambda: self.insert_pdfs("end"), d)])
+
+    def pages_more_menu(self):
+        d = self.doc is None
+        return self._popup_menu(self.btn_pmore, [
+            ("위치 이동…", "page-move", "", self.move_to, d or not self.selected_pages()),
+            ("분할 / 추출…", "split", "", self.split_dialog, d)], align="right")
+
+    def _layer_menu_items(self, row=False):
+        """레이어 메뉴: 행 ⋯ (C10) 은 복제·삭제까지, 도구 줄 ⋯ 는 나머지 기능. 할 수 없는 항목은 비활성"""
+        d = self.doc is not None
+        o = self.sel_obj() if d else None
+        no = o is None
+        items = [("이름 변경…", "rename", "", self.rename_obj, no),
+                 ("내용 수정…", "edit-text", "", self.edit_text_selected, no or o.kind != "text"),
+                 None,
+                 ("복사", "copy", "Ctrl+C", self.copy_obj, no),
+                 ("붙여넣기", "paste", "Ctrl+V", self.paste_obj, not d)]
+        if row:
+            items.append(("복제", "duplicate", "Ctrl+D", self.duplicate_obj, no))
+        items += [None, ("모든 페이지에 복사", "copy-all-pages", "", self.copy_to_all_pages, no)]
+        if row:
+            items += [None, ("삭제", "trash", "Delete", self.delete_obj, no)]
+        return items
+
+    def layer_more_menu(self):
+        return self._popup_menu(self.btn_lmore, self._layer_menu_items(), align="right")
+
+    def _layer_row_menu(self, iid, x, y):
+        m = ui.Menu(self, self._layer_menu_items(row=True))
+        W, H = m.measure()
+        top = self.winfo_rooty() + self.winfo_height()
+        m.open_at(x + ui.px(18) - W, y if y + H <= top else y - ui.px(40) - H)
+        return m
+
+    def _build_ui(self):
+        P = ui.px
+        self.configure(bg=ui.CANVAS)
+        # ---- 상단 명령 바: 창 전체 폭 흰색 + 아래 테두리 1 (카드 아님)
+        top = tk.Frame(self, bg=ui.PANEL, height=P(52) - 1)
+        top.pack(side="top", fill="x")
+        top.pack_propagate(False)
+        ui.hline(self).pack(side="top", fill="x")
+        self.topbar = top
+        self._build_topbar(top)
+        # ---- 상태 바: 카드 바깥 바탕 위에 글자만 (높이 28). 왼쪽 = 파일 정보(고정), 그 뒤 = 안내(5초 뒤 지움)
+        sb = tk.Frame(self, bg=ui.CANVAS, height=P(28))
+        sb.pack(side="bottom", fill="x")
+        sb.pack_propagate(False)
+        self.coord_lbl = ui.CoordLabel(sb, bg=ui.CANVAS)
+        self.coord_lbl.pack(side="right", padx=(P(12), P(14)))
+        self.file_info = tk.Label(sb, text="PDF를 열어주세요 (Ctrl+O)", font=ui.font(13), fg=ui.TEXT2,
+                                  bg=ui.CANVAS, anchor="w", bd=0)
+        self.file_info.pack(side="left", padx=(P(14), 0))
+        self.status = tk.Label(sb, text="", font=ui.font(13), fg=ui.MUTED, bg=ui.CANVAS, anchor="w", bd=0)
+        self.status.pack(side="left", fill="x", expand=True, padx=(P(16), 0))
+        self._status_job = None
+        # ---- 본문: 회색 바탕 위 카드들 (카드 사이·창 가장자리 간격 8)
+        body = tk.Frame(self, bg=ui.CANVAS)
+        body.pack(fill="both", expand=True, padx=P(8), pady=(P(8), 0))
+        self.rail = ui.Rail(body, TOOLS, self.tool, self.on_tool_change,
+                            toggle=("keep-tool", self._keep_tip, self.keep_tool),
+                            bottom=("help", "단축키 도움말", lambda: self.show_help(self.rail, beside=True)),
+                            bg=ui.CANVAS)
+        self.rail.pack(side="left", fill="y")
+        self._narrow = None            # 좁은 창 여부 (None = 아직 판단 전)
+        self.thumb_box = (THUMB_W, THUMB_H)
+        pages = self.pages_card = ui.Card(body, width=P(216))
+        pages.pack(side="left", fill="y", padx=(P(8), 0))
+        pages.pack_propagate(False)
+        self._build_pages(pages)
+        right = self.right_col = tk.Frame(body, bg=ui.CANVAS, width=P(320))
+        right.pack(side="right", fill="y")
+        self.props_card = ui.Card(right)
+        self.layers_card = ui.Card(right)
+        self._build_props(self.props_card)
+        self._build_layer_tab(self.layers_card)
+        right.bind("<Configure>", self._layout_right)
+        cf = tk.Frame(body, bg=ui.CANVAS)
+        cf.pack(side="left", fill="both", expand=True, padx=P(8))
+        self._build_canvas(cf)
+        # 떠 있는 메뉴·툴팁은 창을 옮기거나 최소화하거나 다른 프로그램으로 가면 닫는다
+        self._geom = None
+        self.bind("<Configure>", self._on_root_configure, add="+")
+        self.bind("<Unmap>", lambda e: self._close_floating() if e.widget is self else None, add="+")
+        self.bind("<FocusOut>", self._on_root_focus_out, add="+")
+
+    def _close_floating(self):
+        """창 이동·최소화·다른 프로그램 전환: 메뉴·툴팁을 닫되 키보드 초점은 빼앗지 않는다"""
+        ui.TIPS.cancel()
+        if ui.Flyout.current is not None:
+            ui.Flyout.current.close(restore_focus=False)
+
+    def _on_root_configure(self, e):
+        if e.widget is not self:
+            return
+        g = (e.x, e.y, e.width, e.height)
+        if g != self._geom:
+            moved = self._geom is not None
+            self._geom = g
+            if moved:
+                self._close_floating()
+            if self._layout_ready:
+                self._check_narrow(e.width)
+
+    def _on_root_focus_out(self, e):
+        def check():
+            try:
+                f = self.focus_get()
+            except (KeyError, tk.TclError):
+                f = None
+            if f is None:                       # 다른 프로그램으로 감 (메뉴 안으로 간 초점은 그대로)
+                self._close_floating()
+        self.after(60, check)
+
+    def _check_narrow(self, W=None):
+        """좁은 창: 오른쪽 열 320->288, 페이지 카드 216->184 (썸네일도 작게).
+        처음 판단은 폭 1280 x 배율 기준. 그 뒤에는 경계에서 깜박이지 않게
+        1260 x 배율 미만이면 좁은 창으로, 1300 x 배율 이상이면 보통 창으로 바꾼다"""
+        if W is None:
+            W = self.winfo_width()
+        if W <= 2:
+            return
+        u = self.ui
+        if self._narrow is None:
+            narrow = W < int(1280 * u)
+        elif self._narrow:
+            narrow = W < int(1300 * u)
+        else:
+            narrow = W < int(1260 * u)
+        if narrow == self._narrow:
+            return
+        first = self._narrow is None
+        self._narrow = narrow
+        P = ui.px
+        self.pages_card.configure(width=P(184 if narrow else 216))
+        self.right_col.configure(width=P(288 if narrow else 320))
+        if self._thumb_reload_job is not None:
+            self.after_cancel(self._thumb_reload_job)
+            self._thumb_reload_job = None
+        if first:
+            self._apply_compact()
+        else:       # 경계를 오가며 끌 때는 멈춘 뒤 0.25초에 한 번만 (썸네일 다시 만들기·너비 맞춤)
+            self._thumb_reload_job = self.after(250, self._apply_compact)
+
+    def _apply_compact(self):
+        """좁은 창 전환의 무거운 일: 썸네일 크기 바꿔 다시 만들기, '너비 맞춤' 배율 다시"""
+        self._thumb_reload_job = None
+        narrow = self._narrow
+        if narrow == self._applied_narrow:
+            return                              # 왔다가 되돌아감 - 할 일 없음
+        first = self._applied_narrow is None
+        self._applied_narrow = narrow
+        box = THUMB_NARROW if narrow else (THUMB_W, THUMB_H)
+        if box != self.thumb_box:
+            self.thumb_box = box
+            self.tree.box = (ui.px(box[0]), ui.px(box[1]))
+            self._reload_thumbs()
+        if self._fit_mode and self.doc is not None and not (first and not narrow):
+            self._refit()                       # 캔버스 폭이 바뀌었으니 '너비 맞춤'을 다시
+
+    def _refit(self):
+        if self._fit_mode and self.doc is not None and self._ed is None:
+            self.fit_width()
+
+    def _reload_thumbs(self):
+        """썸네일 크기가 바뀌었을 때 그림만 다시 만든다 (선택·현재 페이지·편집 상태는 그대로)"""
+        t = self.tree
+        self._thumb_job += 1
+        job = self._thumb_job
+        self.thumb_imgs = {}
+        for iid in t.get_children():
+            d = t._d[iid]
+            d["img"] = None
+            d["size"] = self._thumb_size(iid) or t.box
+        t._schedule()
+        if self.doc is not None:
+            self.after(10, lambda: self._fill_thumbs(0, job))
+
+    def _keep_tip(self):
+        return "연속 그리기 (그린 후에도 도구 유지) — %s" % ("켜짐" if self.keep_tool.get() else "꺼짐")
+
+    def _build_topbar(self, top):
+        """상단 명령 바: 로고 · 앱 이름 · 파일 칩 | 파일 편집 도구 도움말 | 열기 저장 실행취소 ·
+        (가운데) 페이지 이동 + 확대 · (오른쪽) 작업파일 저장, PDF로 저장"""
+        P = ui.px
+        self.logo = ui.Logo(top)
+        self.appname = ui.label(top, APP_TITLE, 16, True)
+        self.chip = ui.Chip(top)
+        self.tb_div1 = ui.vdiv(top)
+        self.menu_btn = {}
+        for k in ("파일", "편집", "도구", "도움말"):
+            self.menu_btn[k] = ui.Button(top, text=k, kind="ghost", height=36, padx=8,
+                                         command=lambda k=k: self.open_menu(k))
+        self.tb_div2 = ui.vdiv(top)
+        self.tb_icons = [ui.Button(top, icon="open", kind="icon", tip="열기", key="Ctrl+O", command=self.open_dialog),
+                         ui.Button(top, icon="save", kind="icon", tip="저장", key="Ctrl+S", command=self.save),
+                         ui.Button(top, icon="undo", kind="icon", tip="실행 취소", key="Ctrl+Z", command=self.undo)]
+        # 가운데 NavZoom 그룹: ‹ [1] / 5 › | − 140% + 너비맞춤
+        nz = self.navzoom = ui.RoundPanel(top, fill=ui.BG, stroke=ui.BORDER, radius=8, height=38, inset=3)
+        b = nz.body
+        self.nav_btns = []
+
+        def ib(icon, tip, key, cmd):
+            btn = ui.Button(b, icon=icon, kind="icon", height=30, tip=tip, key=key, command=cmd, bg=ui.BG)
+            self.nav_btns.append(btn)
+            return btn
+        ib("chevron-left", "이전 페이지", "PgUp", lambda: self.goto(self.cur - 1)).pack(side="left")
+        pe = self.page_box = ui.Entry(b, width=42, height=28, justify="center", padx=4, bg=ui.BG)
+        pe.pack(side="left", padx=(P(2), 0))
+        self.page_entry = pe.entry
+        self.page_entry.configure(disabledforeground=ui.MUTED, disabledbackground=ui.BG)
+        self.page_entry.bind("<Return>", self.on_page_entry)
+        self.page_entry.bind("<KP_Enter>", self.on_page_entry)
+        self.page_total = tk.Label(b, text="/ –", font=ui.font(14), fg=ui.TEXT2, bg=ui.BG, bd=0)
+        self.page_total.pack(side="left", padx=(P(4), P(2)))
+        ib("chevron-right", "다음 페이지", "PgDn", lambda: self.goto(self.cur + 1)).pack(side="left")
+        ui.vdiv(b, 18).pack(side="left", padx=P(6))
+        ib("zoom-out", "축소", "Ctrl+휠", lambda: self.set_zoom(self.zoom / 1.2)).pack(side="left")
+        self.zoom_lbl = ui.Button(b, text="100%", kind="ghost", height=30, padx=6, min_width=52, bg=ui.BG,
+                                  tip="배율 선택", command=self.zoom_menu)
+        self.zoom_lbl.pack(side="left", padx=P(2))
+        ib("zoom-in", "확대", "Ctrl+휠", lambda: self.set_zoom(self.zoom * 1.2)).pack(side="left")
+        ib("fit-width", "너비 맞춤", None, self.fit_width).pack(side="left", padx=(P(2), 0))
+        # 오른쪽: 보조 "작업파일 저장" · 주 "PDF로 저장"
+        self.btn_proj = ui.Button(top, text="작업파일 저장", icon="save-project", kind="secondary",
+                                  tip="레이어를 유지한 작업파일(.pdfedit)로 저장", command=self.save_project_as)
+        self.btn_pdf = ui.Button(top, text="PDF로 저장", icon="save-pdf", kind="primary",
+                                 tip="레이어를 합쳐 PDF로 저장", command=self.save_as_pdf)
+        top.bind("<Configure>", self._layout_topbar)
+        nz.bind("<Configure>", lambda e: self.after_idle(self._layout_topbar), add="+")
+
+    def _layout_topbar(self, _e=None):
+        """상단 바 배치 (명세 2.2). NavZoom은 창 가운데 (왼쪽 묶음과 24px 넘게 떨어지도록 오른쪽으로 최대 96px까지
+        비켜 놓을 수 있음). 그래도 좁으면 차례로 ① 앱 이름 숨김 ② 파일 칩 최대 140 ③ 그룹을 왼쪽 묶음 뒤에 붙임
+        ④ 파일 칩 숨김 ⑤ 열기·저장·실행취소 아이콘 숨김(메뉴·단축키로 가능) ⑥ '작업파일 저장'은 아이콘만 ⑦ 그룹 숨김.
+        저장 버튼 두 개는 항상 보인다"""
+        top = self.topbar
+        W, H = top.winfo_width(), top.winfo_height()
+        if W <= 2:
+            return
+        P = ui.px
+
+        def rw(w):
+            return w.winfo_reqwidth()
+        m = P(12)
+        has_doc = self.doc is not None
+        #        이름   칩폭  가운데 아이콘 아이콘만 그룹
+        plans = [(True, 220, True, True, False, True), (False, 220, True, True, False, True),
+                 (False, 140, True, True, False, True), (False, 140, False, True, False, True),
+                 (False, 0, False, True, False, True), (False, 0, False, False, False, True),
+                 (False, 0, False, False, True, True), (False, 0, False, False, True, False)]
+        for name, chip_w, centered, icons, compact, nav in plans:
+            if chip_w:
+                self.chip.set(max_w=chip_w)
+            self.btn_proj.set_compact(compact)
+            x = m + rw(self.logo)
+            if name:
+                x += P(10) + rw(self.appname)
+            if chip_w and has_doc:
+                x += P(14) + rw(self.chip)
+            x += P(12) + 1 + P(8) + sum(rw(b) for b in self.menu_btn.values())
+            if icons:
+                x += P(8) + 1 + P(8) + sum(rw(b) for b in self.tb_icons)
+            left_end = x
+            right_start = W - m - rw(self.btn_pdf) - P(8) - rw(self.btn_proj)
+            nw = rw(self.navzoom)
+            if centered:
+                c = (W - nw) // 2
+                nx = max(c, left_end + P(24))             # 가운데에서 오른쪽으로 최대 96px까지 비킴
+                fits = nx - c <= P(96)
+            else:
+                nx = left_end + P(24)
+                fits = True
+            if not nav or (fits and nx + nw + P(24) <= right_start):
+                break
+
+        def put(w, x):
+            w.place(x=int(x), y=(H - w.winfo_reqheight()) // 2)
+            return x + rw(w)
+        x = put(self.logo, m)
+        if name:
+            x = put(self.appname, x + P(10))
+        else:
+            self.appname.place_forget()
+        if chip_w and has_doc:
+            x = put(self.chip, x + P(14))
+        else:
+            self.chip.place_forget()
+        x = put(self.tb_div1, x + P(12)) + P(8)
+        for b in self.menu_btn.values():
+            x = put(b, x)
+        if icons:
+            x = put(self.tb_div2, x + P(8)) + P(8)
+            for b in self.tb_icons:
+                x = put(b, x)
+        else:
+            self.tb_div2.place_forget()
+            for b in self.tb_icons:
+                b.place_forget()
+        if nav:
+            put(self.navzoom, nx)
+        else:
+            self.navzoom.place_forget()
+        xr = W - m - rw(self.btn_pdf)
+        put(self.btn_pdf, xr)
+        put(self.btn_proj, xr - P(8) - rw(self.btn_proj))
+
+    def _build_pages(self, card):
+        """페이지 카드: 머리글(제목·개수·+·⋯) / 썸네일 목록 / 힌트 + 동작 줄(회전·위로·아래로·삭제)"""
+        P = ui.px
+        i = card.inset
+        head = tk.Frame(card, bg=ui.PANEL, height=P(48) - i)
+        head.pack(fill="x")
+        head.pack_propagate(False)
+        ui.label(head, "페이지", 16, True).pack(side="left", padx=(P(14) - i, 0))
+        self.page_badge = ui.Badge(head, "0")
+        self.page_badge.pack(side="left", padx=(P(8), 0))
+        self.btn_pmore = ui.Button(head, icon="more", kind="icon", height=36, tip="더보기 (위치 이동·분할/추출)",
+                                   command=self.pages_more_menu)
+        self.btn_pmore.pack(side="right", padx=(0, P(6) - i))
+        self.btn_padd = ui.Button(head, icon="plus", kind="icon", height=36, tip="페이지 추가",
+                                  command=self.pages_add_menu)
+        self.btn_padd.pack(side="right")
+        bottom = tk.Frame(card, bg=ui.PANEL)            # 아래 묶음을 먼저 붙여 목록에 밀리지 않게
+        bottom.pack(side="bottom", fill="x")
+        ui.hline(bottom).pack(fill="x")
+        ui.label(bottom, "Ctrl/Shift로 여러 페이지 선택", 13, fg=ui.MUTED).pack(fill="x", pady=(P(8), P(2)))
+        acts = tk.Frame(bottom, bg=ui.PANEL)
+        acts.pack(fill="x", padx=P(6), pady=(0, max(0, P(8) - i)))
+        self.page_btns = {}
+        for col, (ic, tip, key, cmd, kind) in enumerate([
+                ("rotate", "회전 90°", None, self.rotate_selected, "icon"),
+                ("move-up", "위로", None, lambda: self.move_selected(-1), "icon"),
+                ("move-down", "아래로", None, lambda: self.move_selected(1), "icon"),
+                ("trash", "삭제", "Delete", self.delete_selected, "danger")]):
+            b = self.page_btns[ic] = ui.Button(acts, icon=ic, kind=kind, height=36, tip=tip, key=key, command=cmd)
+            b.grid(row=0, column=col)
+            acts.columnconfigure(col, weight=1)
+        lst = tk.Frame(card, bg=ui.PANEL)
+        lst.pack(fill="both", expand=True)
+        self.tree = ui.ThumbList(lst, box=(THUMB_W, THUMB_H), size_fn=self._thumb_size)
+        self.tree.pack(fill="both", expand=True)
         self.tree.bind("<<TreeviewSelect>>", self.on_tree_select)
 
-        btns = [("삭제", self.delete_selected), ("회전 90°", self.rotate_selected),
-                ("▲ 위로", lambda: self.move_selected(-1)), ("▼ 아래로", lambda: self.move_selected(1)),
-                ("위치 이동…", self.move_to), ("분할/추출…", self.split_dialog),
-                ("빈 페이지 추가", self.insert_blank), ("이미지 추가", self.insert_images),
-                ("PDF 삽입(선택 뒤)", lambda: self.insert_pdfs("after")),
-                ("PDF 붙이기(맨 끝)", lambda: self.insert_pdfs("end"))]
-        for i, (t, c) in enumerate(btns):
-            ttk.Button(pb, text=t, command=c).grid(row=i // 2, column=i % 2, sticky="ew", padx=2, pady=2)
-        pb.columnconfigure(0, weight=1)
-        pb.columnconfigure(1, weight=1)
-
-        # ---- 가운데: 뷰어
-        center = ttk.Frame(main)
-        main.add(center, minsize=int(420 * s), stretch="always")
-        bar1 = FlowBar(center)                  # 폭이 모자라면 다음 줄로
-        bar1.pack(fill="x", padx=4, pady=(3, 0))
-        ttk.Button(bar1, text="열기", command=self.open_dialog).pack(side="left")
-        ttk.Button(bar1, text="저장", command=self.save).pack(side="left", padx=2)
-        ttk.Button(bar1, text="PDF로 저장 (레이어 합침)", command=self.save_as_pdf).pack(side="left", padx=2)
-        ttk.Button(bar1, text="작업파일 저장 (레이어 유지)", command=self.save_project_as).pack(side="left", padx=2)
-        ttk.Button(bar1, text="↶ 실행취소", command=self.undo).pack(side="left", padx=(10, 2))
-        nav = FlowBar(center)
-        nav.pack(fill="x", padx=4, pady=3)
-        ttk.Button(nav, text="◀", width=3, command=lambda: self.goto(self.cur - 1)).pack(side="left")
-        self.page_entry = ttk.Entry(nav, width=5, justify="center")
-        self.page_entry.pack(side="left", padx=2)
-        self.page_entry.bind("<Return>", self.on_page_entry)
-        self.page_total = ttk.Label(nav, text="/ 0", width=7)     # 폭 고정 (버튼 줄 배치가 밀리지 않게)
-        self.page_total.pack(side="left")
-        ttk.Button(nav, text="▶", width=3, command=lambda: self.goto(self.cur + 1)).pack(side="left", padx=2)
-        ttk.Separator(nav, orient="vertical").pack(side="left", fill="y", padx=8)
-        ttk.Button(nav, text="－", width=3, command=lambda: self.set_zoom(self.zoom / 1.2)).pack(side="left")
-        self.zoom_lbl = ttk.Label(nav, text="100%", width=6, anchor="center")
-        self.zoom_lbl.pack(side="left")
-        ttk.Button(nav, text="＋", width=3, command=lambda: self.set_zoom(self.zoom * 1.2)).pack(side="left")
-        ttk.Button(nav, text="너비맞춤", command=self.fit_width).pack(side="left", padx=4)
-
-        cf = ttk.Frame(center)
-        cf.pack(fill="both", expand=True)
-        self.canvas = tk.Canvas(cf, bg="#6b6b6b", highlightthickness=0)
-        vs = ttk.Scrollbar(cf, orient="vertical", command=self.canvas.yview)
-        hs = ttk.Scrollbar(cf, orient="horizontal", command=self.canvas.xview)
+    def _build_canvas(self, cf):
+        """작업 영역: PDF 캔버스 + 얇은 스크롤바 (바탕 #E9ECF1)"""
+        self.canvas = tk.Canvas(cf, bg=ui.CANVAS, highlightthickness=0, bd=0)
+        vs = ui.Scrollbar(cf, orient="vertical", command=self.canvas.yview, bg=ui.CANVAS)
+        hs = ui.Scrollbar(cf, orient="horizontal", command=self.canvas.xview, bg=ui.CANVAS)
         self.canvas.config(yscrollcommand=vs.set, xscrollcommand=hs.set)
-        hs.pack(side="bottom", fill="x")
-        vs.pack(side="right", fill="y")
-        self.canvas.pack(side="left", fill="both", expand=True)
+        self.canvas.grid(row=0, column=0, sticky="nsew")
+        vs.grid(row=0, column=1, sticky="ns")
+        hs.grid(row=1, column=0, sticky="ew")
+        cf.rowconfigure(0, weight=1)
+        cf.columnconfigure(0, weight=1)
         self.canvas.bind("<ButtonPress-1>", self.on_press)
         self.canvas.bind("<B1-Motion>", self.on_drag)
         self.canvas.bind("<ButtonRelease-1>", self.on_release)
         self.canvas.bind("<Double-Button-1>", self.on_double)
         self.canvas.bind("<Motion>", self.on_motion)
-        self.canvas.bind("<Configure>", lambda e: self.place_page())
+        self.canvas.bind("<Configure>", lambda e: self.place_page() if self.doc is not None else self._draw_empty())
         self.canvas.bind("<MouseWheel>", self.on_wheel)
         self.canvas.bind("<Button-4>", lambda e: self.on_wheel(e, 1))
         self.canvas.bind("<Button-5>", lambda e: self.on_wheel(e, -1))
         self.canvas.bind("<ButtonPress-2>", lambda e: self.canvas.scan_mark(e.x, e.y))
         self.canvas.bind("<B2-Motion>", lambda e: self.canvas.scan_dragto(e.x, e.y, gain=1))
-        sf = ttk.Frame(center)
-        sf.pack(fill="x")
-        self.coord_lbl = ttk.Label(sf, text="", width=22, anchor="e", relief="sunken")
-        self.coord_lbl.pack(side="right")
-        self.status = ttk.Label(sf, text="PDF를 열어주세요 (Ctrl+O)", anchor="w", relief="sunken")
-        self.status.pack(side="left", fill="x", expand=True)
+        self.empty_btn = ui.Button(self.canvas, text="PDF 열기", icon="open", kind="primary", bg=ui.CANVAS,
+                                   command=self.open_dialog)
 
-        # ---- 오른쪽: 도구 + (속성 / 레이어) - 화면이 작거나 배율이 크면 세로 스크롤
-        self.right_panel = ScrollFrame(main, step=int(20 * s))
-        main.add(self.right_panel, minsize=int(280 * s), width=int(300 * s), stretch="never")
-        right = self.right_panel.body
-        tl = ttk.LabelFrame(right, text="도구")
-        tl.pack(fill="x", padx=6, pady=(6, 3))
-        for text, val in [("선택 / 편집 (개체 이동·크기조절)", "select"), ("화면 이동 (드래그)", "hand"),
-                          ("텍스트 추가", "text"), ("형광펜 (마커)", "highlight"),
-                          ("도형 그리기", "shape")]:
-            ttk.Radiobutton(tl, text=text, value=val, variable=self.tool,
-                            command=self.on_tool_change).pack(anchor="w", padx=6, pady=0)
-        sf = ttk.Frame(tl)                                # '도형 그리기' 하위 도형 선택
-        sf.pack(fill="x", padx=(24, 4), pady=(0, 2))
-        for i, (val, text) in enumerate(SHAPE_TYPES):
-            ttk.Radiobutton(sf, text=text, value=val, variable=self.shape_var,
-                            command=self.on_shape_pick).grid(row=i // 2, column=i % 2, sticky="w", padx=(0, 6))
-        ttk.Checkbutton(tl, text="연속 그리기 (그린 후에도 도구 유지)", variable=self.keep_tool).pack(
-            anchor="w", padx=6, pady=(2, 2))
+    def _draw_empty(self):
+        """문서가 없을 때 캔버스 가운데 안내"""
+        c = self.canvas
+        c.delete("empty")
+        cw, ch = c.winfo_width(), c.winfo_height()
+        if self.doc is not None or cw <= 2:
+            return
+        P = ui.px
+        c.configure(scrollregion=(0, 0, cw, ch))
+        x, y = cw / 2.0, ch / 2.0 - P(30)
+        c.create_image(x, y - P(44), image=ui.icon("file-pdf-insert", ui.MUTED, 44), tags="empty")
+        c.create_text(x, y, text="PDF를 열어 편집을 시작하세요", font=ui.font(16, True), fill=ui.TEXT, tags="empty")
+        c.create_text(x, y + P(26), text="열기 Ctrl+O  ·  파일 메뉴에서 새 PDF(빈 A4)도 만들 수 있습니다",
+                      font=ui.font(13), fill=ui.TEXT2, tags="empty")
+        c.create_window(x, y + P(72), window=self.empty_btn, tags="empty")
 
-        nb = ttk.Notebook(right)
-        nb.pack(fill="both", expand=True, padx=4, pady=3)
-        prop = ttk.Frame(nb)
-        lay = ttk.Frame(nb)
-        nb.add(prop, text="  속성  ")
-        nb.add(lay, text="  레이어  ")
-        self._build_props(prop)
-        self._build_layer_tab(lay)
-        self.right_nb = nb
-        self.right_panel.measure = self._right_need_h
-        nb.bind("<<NotebookTabChanged>>", lambda e: self.right_panel.refresh(), add="+")
-        self.right_panel.watch()
+    # ---- 오른쪽 열: 속성 카드 + 레이어 카드
+    def _layer_fixed_h(self):
+        """레이어 카드에서 목록을 뺀 높이 (머리글 + 도구 줄 + 도움말 줄 + 안쪽 여백)"""
+        i = self.layers_card.inset
+        h = self.lay_head.winfo_reqheight() + (ui.px(14) - i) + ui.px(8)
+        h += self.lay_tools.winfo_reqheight()
+        if not self._help_hidden:
+            h += self.lay_help.winfo_reqheight()
+        return h + 2 * i
 
-    def _right_need_h(self):
-        """오른쪽 패널에 필요한 높이. 탭 묶음은 가장 큰 탭(속성) 대신 지금 보이는 탭 기준으로 센다
-        (레이어 탭일 때 버튼이 괜히 스크롤 아래로 밀리지 않게)"""
-        nb = self.right_nb
-        if not nb.select():
-            return self.right_panel.body.winfo_reqheight()
-        tabs = [nb.nametowidget(t) for t in nb.tabs()]
-        cur = nb.nametowidget(nb.select())
-        return (self.right_panel.body.winfo_reqheight()
-                - max(t.winfo_reqheight() for t in tabs) + cur.winfo_reqheight())
+    def _layout_right(self, _e=None):
+        """속성 카드(내용만큼, 길면 카드 안에서 스크롤) + 간격 8 + 레이어 카드.
+        레이어 카드는 최소 3행을 먼저 보장하고, 되도록 행 수만큼(최대 5행) 보이게 속성 카드 높이를 제한한다"""
+        col = self.right_col
+        H = col.winfo_height()
+        if H <= 2:
+            return
+        P = ui.px
+        gap = P(8)
+        hide = H < P(560)                       # 낮은 창: '단축키 도움말' 줄 숨김 (레일 '?'로 열 수 있음)
+        if hide != self._help_hidden:
+            self._help_hidden = hide
+            if hide:
+                self.lay_help.pack_forget()
+            else:
+                self.lay_help.pack(side="bottom", fill="x", before=self.lay_list)
+        i2 = 2 * self.props_card.inset
+        need = self.props_root.winfo_reqheight() + 2 * self._props_pad + i2
+        fixed = self._layer_fixed_h()
+        RH = self.layer_tree.RH
+        self._lay_pref_rows = self._pref_rows()
+        lay_min, lay_pref = fixed + 3 * RH, fixed + self._lay_pref_rows * RH
+        avail = H - gap - lay_min
+        if avail < P(140):
+            ph = max(P(96), avail)
+        else:
+            ph = min(need, avail, max(H - gap - lay_pref, P(320)))
+        if ph < need:
+            ph = self._props_snap(ph)
+        self.props_card.place(x=0, y=0, relwidth=1.0, height=ph)
+        lh = max(P(60), H - ph - gap)
+        self.layers_card.place(x=0, y=ph + gap, relwidth=1.0, height=lh)
+        self._size_layer_list(lh)
 
-    def _build_props(self, parent):
-        tip = ttk.Label(parent, text="※ 개체를 선택한 상태에서 값을 바꾸면 그 개체에 바로 적용됩니다.",
-                        foreground="#0a5", wraplength=int(250 * self.ui), justify="left")
-        tip.pack(anchor="w", padx=6, pady=(4, 0))
-        tx = ttk.LabelFrame(parent, text="텍스트")
-        tx.pack(fill="x", padx=4, pady=3)
-        ttk.Label(tx, text="글꼴").grid(row=0, column=0, sticky="w", padx=4, pady=2)
-        self.font_cb = ttk.Combobox(tx, textvariable=self.font_var, state="readonly", width=20,
-                                    values=list(self.fonts) + ["글꼴 파일 선택…"])
-        self.font_cb.grid(row=0, column=1, columnspan=2, sticky="ew", pady=2)
+    def _props_rows(self):
+        """속성 카드에서 자를 수 있는 줄들의 (위, 아래) - 스크롤 내용 기준 y.
+        섹션을 막 바꾼 직후에는 실제 위치(winfo_y)가 아직 옛 값이라 요청 높이와 pack 여백으로 계산한다"""
+        def pads(w):
+            try:
+                v = w.pack_info().get("pady", 0)
+                if not isinstance(v, (tuple, list)):
+                    v = self.tk.splitlist(v) if isinstance(v, str) else (v,)
+                v = [int(round(w.winfo_fpixels(x))) for x in v] or [0]
+            except (tk.TclError, ValueError, TypeError):
+                v = [0]
+            return v[0], v[-1]
+        out = []
+        y = self._props_pad
+        for c in self.props_root.pack_slaves():
+            t, b = pads(c)
+            y += t
+            if c in self.sec.values():
+                yy = y
+                for f in c.pack_slaves():
+                    ft, fb = pads(f)
+                    yy += ft
+                    out.append((yy, yy + f.winfo_reqheight()))
+                    yy += f.winfo_reqheight() + fb
+            else:
+                out.append((y, y + c.winfo_reqheight()))
+            y += c.winfo_reqheight() + b
+        return out
+
+    def _props_snap(self, ph):
+        """스크롤이 필요할 때: '더 있음' 띠 바로 위에 반쯤 잘린 칸이 남지 않게,
+        마지막으로 다 보이는 칸의 아래(+6)에서 카드 높이를 정한다. 남는 높이는 레이어 카드로"""
+        P = ui.px
+        i2 = 2 * self.props_card.inset
+        strip = self.props_sf.more_h
+        view = ph - i2 - strip
+        best = None
+        for top, bot in self._props_rows():
+            if bot + P(6) <= view and bot > top:
+                best = bot if best is None else max(best, bot)
+        if best is None:
+            return ph
+        return min(ph, best + P(6) + strip + i2)
+
+    def _pref_rows(self):
+        """레이어 카드가 되도록 보여 줄 행 수: 행 수만큼, 3~5행"""
+        return min(5, max(3, len(self.layer_tree.get_children())))
+
+    def _size_layer_list(self, card_h=None):
+        """레이어 목록 높이 = 행 수만큼 (남는 높이까지) -> 도구 줄이 목록 바로 아래에 온다"""
+        if card_h is None:
+            card_h = self.layers_card.winfo_height()
+            if card_h <= 2:
+                return
+        RH = self.layer_tree.RH
+        n = len(self.layer_tree.get_children())
+        want = n * RH if n else RH + ui.px(8)
+        room = card_h - self._layer_fixed_h()
+        if want <= room:
+            h = want
+        else:                                   # 다 안 들어가면 행 단위로 (남는 높이는 카드 아래 빈칸)
+            h = max(RH, (room // RH) * RH)
+        if int(self.layer_tree.cget("height")) != h:
+            self.layer_tree.configure(height=h)
+
+    def _layout_right_later(self):
+        def go():
+            try:
+                self.update_idletasks()          # 섹션을 바꾼 뒤의 요청 높이를 먼저 계산
+                self._layout_right()
+            except tk.TclError:
+                pass
+        self.after_idle(go)
+
+    def _build_props(self, card):
+        """속성 카드: 선택한 개체(없으면 현재 도구)에 맞는 섹션만 보인다 - 텍스트 / 형광펜 / 도형"""
+        P = ui.px
+        sf = self.props_sf = ui.ScrollFrame(card, bg=ui.PANEL, step=20)
+        sf.pack(fill="both", expand=True)
+        self._props_pad = pad = P(16) - card.inset
+        root = self.props_root = tk.Frame(sf.body, bg=ui.PANEL)
+        root.pack(fill="x", padx=pad, pady=pad)
+        info = self.props_info = tk.Frame(root, bg=ui.PANEL)
+        self.info_ic = tk.Label(info, image=ui.icon("check", ui.SUCCESS, 16), bg=ui.PANEL, bd=0)
+        self.info_ic.pack(side="left")
+        self.info_lbl = ui.label(info, "선택한 개체에 바로 적용됩니다", 13, fg=ui.TEXT2)
+        self.info_lbl.pack(side="left", padx=(P(6), 0))
+        self.sec = {"text": self._sec_text(root), "highlight": self._sec_highlight(root),
+                    "shape": self._sec_shape(root),
+                    "image": self._sec_note(root, "이미지", "image",
+                                            "이미지 개체는 위치·크기·순서만 바꿀 수 있습니다. "
+                                            "모서리 핸들은 가로세로 비율을 유지합니다."),
+                    "empty": self._sec_note(root, None, "select",
+                                            "개체를 선택하거나 텍스트·형광펜·도형 도구를 고르면 "
+                                            "여기에 속성이 나타납니다.")}
+        self.bg_none.trace_add("write", lambda *_a: self.swatches["text_bg"].refresh())
+        self.fill_none.trace_add("write", lambda *_a: self.swatches["fill"].refresh())
+        sf.watch()
+        self._refresh_props(force=True)
+
+    def _sec_head(self, parent, title):
+        """섹션 제목 줄: 제목 16 굵게 + 오른쪽 부제(현재 종류). 부제 라벨을 돌려준다"""
+        f = tk.Frame(parent, bg=ui.PANEL)
+        f.pack(fill="x", pady=(ui.px(14), 0))
+        ui.label(f, title, 16, True).pack(side="left")
+        sub = ui.label(f, "", 13, fg=ui.TEXT2)
+        sub.pack(side="right")
+        return sub
+
+    def _field(self, parent, title):
+        """필드: 라벨 줄(왼쪽 라벨 13 보조색, 오른쪽 값 13 흐린색) + 간격 8 + 컨트롤 자리"""
+        P = ui.px
+        f = tk.Frame(parent, bg=ui.PANEL)
+        f.pack(fill="x", pady=(P(16), 0))
+        row = tk.Frame(f, bg=ui.PANEL)
+        row.pack(fill="x")
+        ui.label(row, title, 13, fg=ui.TEXT2).pack(side="left")
+        val = ui.label(row, "", 13, fg=ui.MUTED)
+        val.pack(side="right")
+        body = tk.Frame(f, bg=ui.PANEL)
+        body.pack(fill="x", pady=(P(8), 0))
+        return body, val, row
+
+    def _sec_text(self, root):
+        P = ui.px
+        sec = tk.Frame(root, bg=ui.PANEL)
+        self.text_sub = self._sec_head(sec, "텍스트")
+        body, _v, _r = self._field(sec, "글꼴")
+        self.font_cb = ui.Combo(body, self.font_var, list(self.fonts) + ["글꼴 파일 선택…"], width=200, height=36)
+        self.font_cb.pack(fill="x")
         self.font_cb.bind("<<ComboboxSelected>>", self.on_font_select)
-        ttk.Label(tx, text="크기(pt)").grid(row=1, column=0, sticky="w", padx=4, pady=2)
-        ttk.Spinbox(tx, from_=4, to=300, textvariable=self.size_var, width=6).grid(row=1, column=1, sticky="w")
-        ttk.Label(tx, text="정렬").grid(row=2, column=0, sticky="w", padx=4, pady=2)
-        ttk.Combobox(tx, textvariable=self.align_var, state="readonly", width=8,
-                     values=["왼쪽", "가운데", "오른쪽"]).grid(row=2, column=1, sticky="w")
-        ttk.Label(tx, text="굵기").grid(row=3, column=0, sticky="w", padx=4, pady=2)
-        ttk.Combobox(tx, textvariable=self.weight_var, state="readonly", width=10,
-                     values=WEIGHT_NAMES).grid(row=3, column=1, columnspan=2, sticky="w")
-        ttk.Label(tx, text="글자색").grid(row=4, column=0, sticky="w", padx=4, pady=2)
-        self._color_button(tx, "text", 4, 1)
-        ttk.Label(tx, text="배경색").grid(row=5, column=0, sticky="w", padx=4, pady=2)
-        self._color_button(tx, "text_bg", 5, 1)
-        ttk.Checkbutton(tx, text="배경 없음", variable=self.bg_none).grid(row=5, column=2, sticky="w")
+        f = tk.Frame(sec, bg=ui.PANEL)                # 크기 · 정렬 한 줄
+        f.pack(fill="x", pady=(P(16), 0))
+        ui.label(f, "크기 (pt)", 13, fg=ui.TEXT2).grid(row=0, column=0, sticky="w")
+        ui.label(f, "정렬", 13, fg=ui.TEXT2).grid(row=0, column=1, sticky="w", padx=(P(12), 0))
+        self.size_spin = ui.SpinBox(f, self.size_var, 4, 300, 1, width=96, height=36)
+        self.size_spin.grid(row=1, column=0, sticky="w", pady=(P(8), 0))
+        self.align_seg = ui.Segmented(f, [("왼쪽", "align-left", None, "왼쪽 정렬"),
+                                          ("가운데", "align-center", None, "가운데 정렬"),
+                                          ("오른쪽", "align-right", None, "오른쪽 정렬")],
+                                      variable=self.align_var, height=36)
+        self.align_seg.grid(row=1, column=1, sticky="ew", padx=(P(12), 0), pady=(P(8), 0))
+        f.columnconfigure(1, weight=1)
+        body, _v, _r = self._field(sec, "굵기")
+        self.weight_seg = ui.Segmented(body, [(n, None, n, None) for n in WEIGHT_NAMES], variable=self.weight_var,
+                                       height=34, font_size=13)
+        self.weight_seg.pack(fill="x")
+        body, val, _r = self._field(sec, "글자색")
+        self._swatch_row(body, "text", PAL_TEXT, val)
+        body, _v, row = self._field(sec, "배경색")
+        self.bg_toggle = ui.Toggle(row, self.bg_none)
+        self.bg_toggle.pack(side="right")
+        ui.label(row, "배경 없음", 13).pack(side="right", padx=(0, P(8)))
+        self._swatch_row(body, "text_bg", PAL_BG, None)
+        return sec
 
-        hl = ttk.LabelFrame(parent, text="형광펜")
-        hl.pack(fill="x", padx=4, pady=3)
-        ttk.Label(hl, text="색상").grid(row=0, column=0, sticky="w", padx=4, pady=2)
-        self._color_button(hl, "hl", 0, 1)
-        ttk.Label(hl, text="불투명도(%)").grid(row=1, column=0, sticky="w", padx=4, pady=2)
-        ttk.Spinbox(hl, from_=10, to=100, increment=10, textvariable=self.hl_opacity_var,
-                    width=5).grid(row=1, column=1, sticky="w")
+    def _sec_highlight(self, root):
+        sec = tk.Frame(root, bg=ui.PANEL)
+        self.hl_sub = self._sec_head(sec, "형광펜")
+        body, val, _r = self._field(sec, "색상")
+        self._swatch_row(body, "hl", PAL_HL, val)
+        body, _v, _r = self._field(sec, "불투명도")
+        self.hl_slider = ui.Slider(body, self.hl_opacity_var, 10, 100, 10, "%")
+        self.hl_slider.pack(fill="x")
+        return sec
 
-        sh = ttk.LabelFrame(parent, text="도형")
-        sh.pack(fill="x", padx=4, pady=3)
-        ttk.Label(sh, text="선 색").grid(row=0, column=0, sticky="w", padx=4, pady=2)
-        self._color_button(sh, "stroke", 0, 1)
-        ttk.Label(sh, text="채우기").grid(row=1, column=0, sticky="w", padx=4, pady=2)
-        self._color_button(sh, "fill", 1, 1)
-        ttk.Checkbutton(sh, text="채우기 없음", variable=self.fill_none).grid(row=1, column=2, sticky="w")
-        ttk.Label(sh, text="선 두께").grid(row=2, column=0, sticky="w", padx=4, pady=2)
-        ttk.Spinbox(sh, from_=0.5, to=20, increment=0.5, textvariable=self.width_var,
-                    width=6).grid(row=2, column=1, sticky="w")
-        ttk.Label(sh, text="불투명도(%)").grid(row=3, column=0, sticky="w", padx=4, pady=2)
-        ttk.Spinbox(sh, from_=10, to=100, increment=10, textvariable=self.opacity_var,
-                    width=6).grid(row=3, column=1, sticky="w")
+    def _sec_shape(self, root):
+        sec = tk.Frame(root, bg=ui.PANEL)
+        self.shape_sub = self._sec_head(sec, "도형")
+        body, _v, _r = self._field(sec, "종류")
+        self.shape_seg = ui.Segmented(body, [(k, k, None, label) for k, label in SHAPE_TYPES],
+                                      command=self._on_shape_seg, height=36)
+        self.shape_seg.pack(fill="x")
+        body, val, _r = self._field(sec, "선 색")
+        self._swatch_row(body, "stroke", PAL_STROKE, val)
+        self.stroke_field = body.master
+        body, val, _r = self._field(sec, "채우기")
+        self._swatch_row(body, "fill", PAL_FILL, val)
+        self.fill_field = body.master               # 선·화살표에서는 숨김
+        body, _v, _r = self._field(sec, "선 두께")
+        self.width_slider = ui.Slider(body, self.width_var, 0.5, 20, 0.5, "pt")
+        self.width_slider.pack(fill="x")
+        body, _v, _r = self._field(sec, "불투명도")
+        self.opacity_slider = ui.Slider(body, self.opacity_var, 10, 100, 10, "%")
+        self.opacity_slider.pack(fill="x")
+        return sec
 
-        hint = ttk.Label(parent, foreground="#555", justify="left", wraplength=int(250 * self.ui),
-                         text="[조작]\n· 텍스트: 클릭 후 바로 입력 (Ctrl+Enter·바깥 클릭=확정)\n"
-                              "· 텍스트 핸들을 끌면 글자 크기 변경, 더블클릭=수정\n"
-                              "· 선택: 드래그=이동, 핸들=크기, Delete=삭제\n"
-                              "· 화면 캡처(Win+Shift+S) 후 Ctrl+V=이미지 붙여넣기\n"
-                              "· 방향키=미세 이동 (Shift=10pt)")
-        hint.pack(anchor="w", padx=6, pady=4)
+    def _sec_note(self, root, title, icon, text):
+        """속성이 없는 경우의 안내 (이미지 개체 / 빈 상태)"""
+        P = ui.px
+        sec = tk.Frame(root, bg=ui.PANEL)
+        if title:
+            self._sec_head(sec, title)
+        row = tk.Frame(sec, bg=ui.PANEL)
+        row.pack(fill="x", pady=(P(12) if title else 0, 0))
+        tk.Label(row, image=ui.icon(icon, ui.MUTED, 20), bg=ui.PANEL, bd=0).pack(side="left", anchor="n")
+        lbl = ui.label(row, text, 14, fg=ui.TEXT2, justify="left", anchor="w", wraplength=P(220))
+        lbl.pack(side="left", fill="x", expand=True, padx=(P(10), 0))
+        # 카드 폭(좁은 창 288 / 보통 320)에 맞춰 줄바꿈 폭을 정한다
+        lbl.bind("<Configure>", lambda e: lbl.configure(wraplength=max(P(120), e.width - P(4)))
+                 if abs(int(lbl.cget("wraplength")) - (e.width - P(4))) > 2 else None)
+        return sec
 
-    def _build_layer_tab(self, parent):
-        ttk.Label(parent, text="현재 페이지의 레이어 (위 = 맨 앞)", foreground="#555").pack(
-            anchor="w", padx=6, pady=(4, 0))
-        bf = ttk.Frame(parent)                    # 버튼을 먼저 아래에 붙여 목록에 밀리지 않게
-        bf.pack(side="bottom", fill="x", padx=4, pady=(0, 4))
-        lf = ttk.Frame(parent)
-        lf.pack(fill="both", expand=True, padx=4, pady=3)
-        self.layer_tree = ttk.Treeview(lf, show="tree", selectmode="browse", height=6)
-        ls = ttk.Scrollbar(lf, command=self.layer_tree.yview)
-        self.layer_tree.config(yscrollcommand=ls.set)
-        self.layer_tree.pack(side="left", fill="both", expand=True)
-        ls.pack(side="left", fill="y")
+    def _on_shape_seg(self, kind):
+        """도형 종류 칸 = 그 도형 그리기 도구 (v1.2.1 '도형 그리기' 아래 라디오와 같은 동작)"""
+        self.shape_var.set(kind)
+        self.on_shape_pick()
+
+    def _refresh_props(self, force=False):
+        """속성 카드 섹션 고르기: 선택 개체 종류, 없으면 현재 도구 (텍스트/형광펜/도형/이미지/빈 상태)"""
+        o = self.sel_obj() if self.doc is not None else None
+        if o is not None:
+            mode = {"text": "text", "highlight": "highlight", "image": "image"}.get(o.kind, "shape")
+            kind = o.kind
+        else:
+            mode = {"text": "text", "highlight": "highlight", "shape": "shape"}.get(self.tool.get(), "empty")
+            kind = self.shape_var.get() if mode == "shape" else mode
+        state = (mode, kind, o is not None)
+        if state == self._props_state and not force:
+            return
+        old = self._props_state
+        self._props_state = state
+        relayout = force or old is None or old[0] != mode
+        if mode == "shape":
+            self.shape_seg.set(kind)
+            self.shape_sub.configure(text=KIND_LABEL.get(kind, ""))
+            line = kind in LINE_KINDS                   # 선·화살표에는 채우기가 없다
+            if line == bool(self.fill_field.winfo_manager()):
+                if line:
+                    self.fill_field.pack_forget()
+                else:
+                    self.fill_field.pack(fill="x", pady=(ui.px(16), 0), after=self.stroke_field)
+                relayout = True
+        sub = "선택한 개체" if o is not None else "새로 만들 개체"
+        self.text_sub.configure(text=sub)
+        self.hl_sub.configure(text=sub)
+        if o is not None:
+            self.info_ic.configure(image=ui.icon("check", ui.SUCCESS, 16))
+            self.info_lbl.configure(text="선택한 개체에 바로 적용됩니다")
+        else:
+            self.info_ic.configure(image=ui.icon("plus", ui.TEXT2, 16))
+            self.info_lbl.configure(text="새로 그릴 개체에 적용됩니다")
+        if force or old is None or old[0] != mode:
+            for s in self.sec.values():
+                s.pack_forget()
+            self.props_info.pack_forget()
+            if mode in ("text", "highlight", "shape"):
+                self.props_info.pack(fill="x")
+            self.sec[mode].pack(fill="x")
+            self.props_sf.canvas.yview_moveto(0)
+        if relayout:
+            self._layout_right_later()
+
+    def _build_layer_tab(self, card):
+        """레이어 카드: 머리글(레이어 · 개수, 위 = 맨 앞) / 행 목록 / 바로 아래 도구 줄 7개 / (맨 아래) 단축키 도움말 줄"""
+        P = ui.px
+        i = card.inset
+        head = self.lay_head = tk.Frame(card, bg=ui.PANEL)
+        head.pack(fill="x", padx=P(16) - i, pady=(P(14) - i, P(8)))
+        ui.label(head, "레이어", 16, True).pack(side="left")
+        self.layer_count = ui.label(head, "· 0", 16, fg=ui.MUTED)
+        self.layer_count.pack(side="left", padx=(P(6), 0))
+        ui.label(head, "위 = 맨 앞", 13, fg=ui.TEXT2).pack(side="right")
+        # 맨 아래: 단축키 도움말 줄 (낮은 창에서는 숨김)
+        hlw = self.lay_help = tk.Frame(card, bg=ui.PANEL)
+        hlw.pack(side="bottom", fill="x")
+        self._help_hidden = False
+        ui.hline(hlw).pack(fill="x")
+        hl = tk.Frame(hlw, bg=ui.PANEL, height=P(40) - i)
+        hl.pack(fill="x")
+        hl.pack_propagate(False)
+        link = self.help_link = tk.Frame(hl, bg=ui.PANEL, cursor="hand2")
+        link.pack(side="left", padx=P(16) - i)
+        tk.Label(link, image=ui.icon("help", ui.ACCENT, 16), bg=ui.PANEL, bd=0).pack(side="left")
+        ui.label(link, "단축키 도움말", 13, fg=ui.ACCENT).pack(side="left", padx=(P(6), 0))
+        for w in [link] + link.winfo_children():
+            w.bind("<ButtonRelease-1>", lambda e: self.show_help(self.help_link))
+        # 목록 (높이 = 행 수) + 바로 아래 도구 줄
+        lst = self.lay_list = tk.Frame(card, bg=ui.PANEL)
+        lst.pack(fill="x")
+        self.layer_tree = ui.LayerList(lst, empty_text="PDF를 열면 레이어가 여기에 표시됩니다")
+        self.layer_tree.pack(fill="x")
         self.layer_tree.bind("<<TreeviewSelect>>", self.on_layer_select)
-        btns = [("▲ 앞으로", lambda: self.reorder("up")), ("▼ 뒤로", lambda: self.reorder("down")),
-                ("맨 앞으로", lambda: self.reorder("front")), ("맨 뒤로", lambda: self.reorder("back")),
-                ("표시 / 숨김", self.toggle_visible), ("이름 변경…", self.rename_obj),
-                ("내용 수정…", self.edit_text_selected), ("복제", self.duplicate_obj),
-                ("복사", self.copy_obj), ("붙여넣기", self.paste_obj),
-                ("삭제", self.delete_obj), ("모든 페이지에 복사", self.copy_to_all_pages)]
-        for i, (t, c) in enumerate(btns):
-            ttk.Button(bf, text=t, command=c).grid(row=i // 2, column=i % 2, sticky="ew", padx=2, pady=2)
-        bf.columnconfigure(0, weight=1)
-        bf.columnconfigure(1, weight=1)
+        self.layer_tree.bind("<Delete>", lambda e: self.delete_obj())
+        self.layer_tree.on_eye = lambda iid: self.toggle_visible()
+        self.layer_tree.on_more = self._layer_row_menu
+        self.layer_tree.on_double = self._layer_double
+        tw = self.lay_tools = tk.Frame(card, bg=ui.PANEL)
+        tw.pack(fill="x")
+        ui.hline(tw).pack(fill="x")
+        tools = tk.Frame(tw, bg=ui.PANEL)
+        tools.pack(fill="x", padx=P(6), pady=P(4))
+        btns = [("move-up", "앞으로", None, lambda: self.reorder("up"), "icon"),
+                ("move-down", "뒤로", None, lambda: self.reorder("down"), "icon"),
+                ("bring-front", "맨 앞으로", None, lambda: self.reorder("front"), "icon"),
+                ("send-back", "맨 뒤로", None, lambda: self.reorder("back"), "icon"),
+                ("duplicate", "복제", "Ctrl+D", self.duplicate_obj, "icon"),
+                ("trash", "삭제", "Delete", self.delete_obj, "danger"),
+                ("more", "더보기: 이름 변경·내용 수정·복사·붙여넣기·모든 페이지에 복사", None,
+                 self.layer_more_menu, "icon")]
+        self.layer_btns = {}
+        for col, (ic, tip, key, cmd, kind) in enumerate(btns):
+            b = ui.Button(tools, icon=ic, kind=kind, height=36, tip=tip, key=key, command=cmd)
+            b.grid(row=0, column=col)
+            tools.columnconfigure(col, weight=1)
+            self.layer_btns[ic] = b
+        self.btn_lmore = self.layer_btns["more"]
 
-    def _color_button(self, parent, key, row, col):
-        b = tk.Button(parent, width=4, bg=self.colors[key], activebackground=self.colors[key],
-                      relief="groove", command=lambda: self.pick_color(key))
-        b.grid(row=row, column=col, sticky="w", pady=2)
-        self.color_btns[key] = b
+    def _layer_double(self, _iid):
+        """레이어 행 더블클릭 = 이름 변경 (텍스트 개체는 내용 수정)"""
+        o = self.sel_obj()
+        if o is not None and o.kind == "text":
+            self.edit_text_selected()
+        else:
+            self.rename_obj()
+
+    def _sync_enabled(self):
+        """문서·선택·실행 취소 상태에 따라 버튼을 켜고 끈다 (명세 3.1 비활성 모양)"""
+        d = self.doc is not None
+        o = self.sel_obj() if d else None
+        st = (d, o is not None, bool(self.undo_stack))
+        if st == getattr(self, "_en_state", None):
+            return
+        self._en_state = st
+
+        def on(b, flag):
+            b.configure(state="normal" if flag else "disabled")
+        for b in [self.btn_pdf, self.btn_proj, self.tb_icons[1], self.zoom_lbl, self.btn_padd, self.btn_pmore] \
+                + self.nav_btns + list(self.page_btns.values()):
+            on(b, d)
+        on(self.tb_icons[2], st[2])
+        for k, b in self.layer_btns.items():
+            on(b, d and (k == "more" or o is not None))
+        pe = self.page_entry
+        self.page_box.set_fill(ui.PANEL if d else ui.BG)     # 비활성 칸은 회색 바탕
+        if d:
+            pe.configure(state="normal")
+        else:
+            pe.configure(state="normal")
+            pe.delete(0, "end")
+            pe.insert(0, "–")
+            pe.configure(state="disabled")
+            self.page_total.configure(text="/ –")
+        self.layer_tree.set_empty_text("이 페이지에는 레이어 개체가 없습니다" if d
+                                       else "PDF를 열면 레이어가 여기에 표시됩니다")
+
+    # ---- 색상 스와치 (v1.2.1 색 버튼 + colorchooser 대신)
+    def _swatch_row(self, parent, key, palette, val_label):
+        row = ui.SwatchRow(parent, palette, get=lambda: self._swatch_get(key),
+                           pick=lambda c: self._swatch_pick(key, c), custom=lambda: self.pick_color(key),
+                           value_label=val_label)
+        row.pack(fill="x")
+        self.swatches[key] = row
+        return row
+
+    def _swatch_get(self, key):
+        none = (key == "fill" and self.fill_none.get()) or (key == "text_bg" and self.bg_none.get())
+        return self.colors[key], bool(none)
+
+    def _swatch_pick(self, key, color):
+        """스와치 클릭. color=None = '없음' 칸 (기존 '채우기 없음' 체크)"""
+        if color is None:
+            if key == "fill":
+                self.fill_none.set(True)
+            elif key == "text_bg":
+                self.bg_none.set(True)
+        else:
+            self.colors[key] = color
+            if key == "text_bg":
+                self.bg_none.set(False)
+            if key == "fill":
+                self.fill_none.set(False)
+        self.swatches[key].refresh()
+        self.on_prop_var()
 
     def pick_color(self, key):
+        """'+' 칸: 색 고르기 창으로 직접 선택"""
         c = colorchooser.askcolor(color=self.colors[key], parent=self, title="색상 선택")[1]
         if not c:
             return
-        self.colors[key] = c
-        self.color_btns[key].config(bg=c, activebackground=c)
-        if key == "text_bg":
-            self.bg_none.set(False)
-        if key == "fill":
-            self.fill_none.set(False)
-        self.on_prop_var()
+        self._swatch_pick(key, c)
 
     def rgb(self, key):
         return hex_to_rgb(self.colors[key])
@@ -1379,6 +2008,31 @@ class PDFEditor(tk.Tk):
         for key, dx, dy in (("Left", -1, 0), ("Right", 1, 0), ("Up", 0, -1), ("Down", 0, 1)):
             c.bind("<%s>" % key, lambda e, dx=dx, dy=dy: self.nudge(dx, dy, 1))
             c.bind("<Shift-%s>" % key, lambda e, dx=dx, dy=dy: self.nudge(dx, dy, 10))
+        # 도구 단축키 V H T M S: 메인 창 어디서나 (글 입력 칸·페이지 위 입력 중에는 무시).
+        # 글자가 아니라 키 번호(keycode)로 본다. 한글 입력 상태에서는 글 입력 칸이 아닌 곳에 초점이 있는 동안
+        # ImeGuard 가 IME 문맥을 떼어 두므로 키가 조합되지 않고 그대로 들어온다
+        self.bind("<KeyPress>", self._tool_key, add="+")
+
+    def _tool_key(self, e):
+        if self._ed is not None or (e.state & 0x4) or (e.state & 0x20000):
+            return None                     # 텍스트 입력 중 / Ctrl·Alt 조합은 건드리지 않음
+        if sys.platform.startswith("win"):
+            t = TOOL_KEYCODES.get(e.keycode)
+        else:
+            t = TOOL_KEYS.get((e.keysym or "").lower())
+        if t is None:
+            return None
+        w = e.widget
+        if isinstance(w, (tk.Entry, tk.Text, tk.Spinbox, tk.Listbox, ttk.Entry, ttk.Spinbox, ttk.Combobox)):
+            return None                     # 글 입력 칸에서는 글자 그대로
+        try:
+            if isinstance(w, tk.Misc) and w.winfo_toplevel() is not self:
+                return None                 # 대화상자·메뉴 창
+        except tk.TclError:
+            return None
+        self.tool.set(t)
+        self.on_tool_change()
+        return "break"
 
     def _key_paste(self, e):
         try:
@@ -1399,11 +2053,39 @@ class PDFEditor(tk.Tk):
         self.undo()
 
     def set_status(self, msg):
+        """안내 메시지 (상태 바 파일 정보 뒤, 5초 뒤 지워짐)"""
         self.status.config(text=msg)
+        if self._status_job is not None:
+            try:
+                self.after_cancel(self._status_job)
+            except (tk.TclError, ValueError):
+                pass
+        self._status_job = self.after(5000, self._clear_status) if msg else None
+
+    def _clear_status(self):
+        self._status_job = None
+        self.status.config(text="")
+
+    def _update_file_info(self):
+        """상태 바 왼쪽 고정 정보: 파일명 · N페이지"""
+        if self.doc is None:
+            txt = "PDF를 열어주세요 (Ctrl+O)"
+        else:
+            name = os.path.basename(self.path) if self.path else "새 문서"
+            txt = "%s · %d페이지" % (name, len(self.doc))
+        if self.file_info.cget("text") != txt:
+            self.file_info.config(text=txt)
 
     def update_title(self):
         name = os.path.basename(self.path) if self.path else "(제목 없음)"
         self.title("%s%s - %s" % ("*" if self.modified else "", name, APP_TITLE))
+        self._update_file_info()
+        self._sync_enabled()
+        st = (name, self.modified, self.doc is not None)
+        if getattr(self, "_chip_state", None) != st:     # 상단 바 파일 칩 (바뀐 경우에만 다시 배치)
+            self._chip_state = st
+            self.chip.set(name, self.modified)
+            self._layout_topbar()
 
     # ---------------------------------------------------------- 좌표 변환
     def v2c(self, x, y):
@@ -1442,8 +2124,8 @@ class PDFEditor(tk.Tk):
             return None
         if d.needs_pass:
             for _ in range(3):
-                pw = simpledialog.askstring(APP_TITLE, "%s\n비밀번호를 입력하세요:" % name,
-                                            show="*", parent=self)
+                pw = ui.ask_string(self, APP_TITLE, "%s\n비밀번호를 입력하세요" % name, show="*",
+                                   heading="암호로 보호된 PDF")
                 if pw is None:
                     return None
                 if d.authenticate(pw):
@@ -1521,8 +2203,8 @@ class PDFEditor(tk.Tk):
         self.after(50, self.fit_width)
         self.update_title()
         n_obj = sum(len(p) for p in self.layers)
-        self.set_status("열림: %s  (%d쪽%s)" % (path or "새 문서", len(d),
-                                              ", 레이어 개체 %d개" % n_obj if n_obj else ""))
+        # 파일 이름·페이지 수는 왼쪽 고정 표시에 있으므로 안내에는 열었다는 사실과 레이어 수만
+        self.set_status("문서를 열었습니다%s" % (" · 레이어 개체 %d개" % n_obj if n_obj else ""))
 
     def ensure_layers(self):
         n = len(self.doc)
@@ -1705,12 +2387,15 @@ class PDFEditor(tk.Tk):
         self.tree.delete(*self.tree.get_children())
         self.thumb_imgs = {}
         if self.doc is None:
+            self.page_badge.set("0")
+            self.page_total.config(text="/ –")
             self.render()
             self.refresh_layer_list()
             return
         n = len(self.doc)
+        self.page_badge.set(str(n))
         for i in range(n):
-            self.tree.insert("", "end", iid=str(i), text="  %d" % (i + 1))
+            self.tree.insert("", "end", iid=str(i), text="%d" % (i + 1))
         if select:
             select = [i for i in select if 0 <= i < n] or [0]
             self._syncing = True
@@ -1748,12 +2433,23 @@ class PDFEditor(tk.Tk):
             except Exception:
                 pass
         r = page.rect
-        s = min(THUMB_W / r.width, THUMB_H / r.height)
+        tw, th = self.thumb_box
+        s = min(tw * self.ui / r.width, th * self.ui / r.height)     # 화면 배율만큼 선명하게
         pix = page.get_pixmap(matrix=fitz.Matrix(s, s), alpha=False)
         img = tk.PhotoImage(data=pix.tobytes("ppm"))
         if tmp is not None:
             tmp.close()
         return img
+
+    def _thumb_size(self, iid):
+        """썸네일을 그리기 전 자리 크기 (그린 뒤 목록이 출렁이지 않게)"""
+        try:
+            r = self.doc[int(iid)].rect
+            tw, th = self.thumb_box
+            s = min(tw * self.ui / r.width, th * self.ui / r.height)
+            return int(math.ceil(r.width * s)), int(math.ceil(r.height * s))
+        except Exception:
+            return None
 
     def update_thumb(self, i):
         if self.doc is None or not self.tree.exists(str(i)):
@@ -1806,8 +2502,13 @@ class PDFEditor(tk.Tk):
         self.canvas.delete("all")
         self.page_img = None
         if self.doc is None:
+            self._refresh_props()
+            self.zoom_lbl.config(text="100%")
+            self._sync_enabled()
+            self._draw_empty()
             return
         self.ensure_layers()
+        self._sync_enabled()
         self.page_entry.delete(0, "end")
         self.page_entry.insert(0, str(self.cur + 1))
         page = self.doc[self.cur]
@@ -1816,7 +2517,8 @@ class PDFEditor(tk.Tk):
         pix = page.get_pixmap(matrix=fitz.Matrix(z, z), alpha=False)
         self.page_img = tk.PhotoImage(data=pix.tobytes("ppm"))
         self.img_w, self.img_h = pix.width, pix.height
-        self.canvas.create_rectangle(0, 0, 1, 1, tags="shadow", outline="", fill="#333")
+        for k, col in enumerate(ui.SHADOW):     # 그림자 3겹, 바깥 -> 안 (명세 4.4)
+            self.canvas.create_rectangle(0, 0, 1, 1, tags=("shadow", "shadow%d" % k), outline="", fill=col)
         self.img_item = self.canvas.create_image(0, 0, anchor="nw", image=self.page_img, tags="page")
         self.place_page()
         self.zoom_lbl.config(text="%d%%" % round(z * 100))
@@ -1825,12 +2527,16 @@ class PDFEditor(tk.Tk):
         if self.doc is None or self.page_img is None:
             return
         cw = self.canvas.winfo_width()
-        ox = max(PAD, (cw - self.img_w) // 2)
-        oy = PAD
+        pad = ui.px(PAD)
+        ox = max(pad, (cw - self.img_w) // 2)
+        oy = pad
         self.off = (ox, oy)
         self.canvas.coords(self.img_item, ox, oy)
-        self.canvas.coords("shadow", ox + 4, oy + 4, ox + self.img_w + 4, oy + self.img_h + 4)
-        self.canvas.config(scrollregion=(0, 0, ox + self.img_w + PAD, oy + self.img_h + PAD))
+        w, h = self.img_w, self.img_h
+        for k, (a, b, c, d) in enumerate(SHADOW_OFF):
+            s = self.ui
+            self.canvas.coords("shadow%d" % k, ox + a * s, oy + b * s, ox + w + c * s, oy + h + d * s)
+        self.canvas.config(scrollregion=(0, 0, ox + w + pad, oy + h + pad))
         self.draw_overlays()
 
     # ---- 레이어 개체 그리기
@@ -1852,8 +2558,14 @@ class PDFEditor(tk.Tk):
             return
         self.canvas.delete("ov")
         ox, oy = self.off
+        ed = self._ed
+        editing = ed["obj"] if ed is not None else None
+        if ed is not None and ed["page"] == self.cur:     # 창 크기가 바뀌어 페이지가 움직이면 입력창도
+            cx, cy = self.v2c(ed["pv"].x, ed["pv"].y)
+            ipx, ipy = ed.get("pad", (0, 0))
+            self.canvas.coords(ed["win"], cx - 1 - ipx, cy - 1 - ipy)
         for o in self.layers[self.cur]:
-            if not o.visible:
+            if not o.visible or o is editing:     # 그 자리에서 고치는 중인 글은 입력창만 보인다
                 continue
             img = self.overlay_image(o)
             if img:
@@ -1873,39 +2585,62 @@ class PDFEditor(tk.Tk):
         if o.kind in LINE_KINDS:
             a, b = self.p2c(o.p0), self.p2c(o.p1)
             return [("p0", a[0], a[1]), ("p1", b[0], b[1])]
+        x0, y0, x1, y1 = self.sel_frame(o)
+        xm, ym = (x0 + x1) / 2, (y0 + y1) / 2
+        lim = 6 * HANDLE_R * self.ui             # 작은 개체: 가운데 핸들을 빼서 핸들끼리 겹치지 않게
+        hs = [("nw", x0, y0), ("n", xm, y0), ("ne", x1, y0), ("e", x1, ym),
+              ("se", x1, y1), ("s", xm, y1), ("sw", x0, y1), ("w", x0, ym)]
+        drop = set()
+        if x1 - x0 < lim:
+            drop |= {"n", "s"}
+        if y1 - y0 < lim:
+            drop |= {"e", "w"}
+        return [h for h in hs if h[0] not in drop]
+
+    def sel_frame(self, o):
+        """선택 틀: 개체 경계보다 4px 바깥 (명세 4.5)"""
         r = self.obj_rect_v(o)
         x0, y0 = self.v2c(r.x0, r.y0)
         x1, y1 = self.v2c(r.x1, r.y1)
-        xm, ym = (x0 + x1) / 2, (y0 + y1) / 2
-        return [("nw", x0, y0), ("n", xm, y0), ("ne", x1, y0), ("e", x1, ym),
-                ("se", x1, y1), ("s", xm, y1), ("sw", x0, y1), ("w", x0, ym)]
+        g = SEL_GAP * self.ui
+        return x0 - g, y0 - g, x1 + g, y1 + g
 
     def draw_selection(self):
         self.canvas.delete("sel")
         o = self.sel_obj()
-        if o is None or not o.visible:
+        self._refresh_props()                   # 속성 카드 섹션도 선택에 맞춘다
+        self._sync_enabled()
+        if o is None or not o.visible or (self._ed is not None and self._ed["obj"] is o):
             return
         hs = self.handles(o)
-        if o.kind in LINE_KINDS:
-            self.canvas.create_line(hs[0][1], hs[0][2], hs[1][1], hs[1][2], fill="#0078d7",
-                                    dash=(4, 3), tags="sel")
-        else:
-            r = self.obj_rect_v(o)
-            x0, y0 = self.v2c(r.x0, r.y0)
-            x1, y1 = self.v2c(r.x1, r.y1)
-            self.canvas.create_rectangle(x0, y0, x1, y1, outline="#0078d7", dash=(4, 3), tags="sel")
-        for _n, x, y in hs:
-            self.canvas.create_rectangle(x - HANDLE_R, y - HANDLE_R, x + HANDLE_R, y + HANDLE_R,
-                                         fill="white", outline="#0078d7", width=2, tags="sel")
+        c = self.canvas
+        if o.kind not in LINE_KINDS:            # 선 종류는 끝점 핸들 2개만 (점선 없음)
+            c.create_rectangle(*self.sel_frame(o), outline=ui.ACCENT, dash=(4, 3), tags="sel")
+        hr = HANDLE_R * self.ui
+        for _n, x, y in hs:                     # 8x8 흰 핸들 + 강조색 테두리 2
+            c.create_rectangle(x - hr, y - hr, x + hr, y + hr, fill="#FFFFFF", outline=ui.ACCENT,
+                               width=2, tags="sel")
 
     def handle_at(self, cx, cy):
         o = self.sel_obj()
         if o is None or not o.visible:
             return None
+        tol = (HANDLE_R + 4) * self.ui
         for name, x, y in reversed(self.handles(o)):
-            if abs(cx - x) <= HANDLE_R + 3 and abs(cy - y) <= HANDLE_R + 3:
+            if abs(cx - x) <= tol and abs(cy - y) <= tol:
                 return name
         return None
+
+    def _grab_offset(self, o, h, cx, cy):
+        """핸들을 잡은 점과 실제 개체 경계의 차이 (틀이 4px 바깥이라 잡는 순간 튀지 않게)"""
+        if o.kind in LINE_KINDS:
+            ex, ey = self.p2c(o.p0 if h == "p0" else o.p1)
+            return cx - ex, cy - ey
+        r = self.obj_rect_v(o)
+        x0, y0 = self.v2c(r.x0, r.y0)
+        x1, y1 = self.v2c(r.x1, r.y1)
+        dx, dy = HANDLE_DIR[h]
+        return (cx - (x0 if dx < 0 else x1)) if dx else 0, (cy - (y0 if dy < 0 else y1)) if dy else 0
 
     def hit_test(self, cx, cy):
         pt = self.c2v(cx, cy) * self.geo.derotm
@@ -1916,14 +2651,20 @@ class PDFEditor(tk.Tk):
         return None
 
     def set_zoom(self, z):
+        self._fit_mode = False
         self.zoom = max(0.1, min(8.0, z))
         self.render()
 
     def fit_width(self):
         if self.doc is None:
             return
+        try:
+            self.update_idletasks()             # 열 폭을 막 바꿨으면(좁은 창 전환) 캔버스 폭이 반영된 뒤에 잰다
+        except tk.TclError:
+            return
         cw = max(self.canvas.winfo_width(), 300)
-        self.set_zoom((cw - 2 * PAD - 24) / self.doc[self.cur].rect.width)
+        self.set_zoom((cw - 2 * ui.px(PAD) - ui.px(12)) / self.doc[self.cur].rect.width)
+        self._fit_mode = True
 
     def on_wheel(self, e, direction=None):
         d = direction if direction is not None else (1 if e.delta > 0 else -1)
@@ -1954,6 +2695,7 @@ class PDFEditor(tk.Tk):
                  "text": "글을 넣을 자리를 클릭하고 바로 입력 (Enter=줄바꿈, Ctrl+Enter·바깥 클릭=확정, Esc=취소)",
                  "highlight": "형광펜: 드래그 (글자 위면 글자에 맞춰짐)"}
         self.set_status(hints.get(t) or "도형 그리기 - %s: 드래그하여 그리기" % KIND_LABEL[t])
+        self._refresh_props()            # 속성 카드: 선택 개체가 없으면 지금 도구의 섹션
 
     def on_motion(self, e):
         if self.doc is None or self.page_img is None:
@@ -1993,7 +2735,8 @@ class PDFEditor(tk.Tk):
         h = self.handle_at(cx, cy) if o else None
         if o and h:
             self._drag.update(mode="resize", handle=h, obj=o, pre=self.snapshot(False),
-                              rv0=self.obj_rect_v(o) if o.kind not in LINE_KINDS else None)
+                              rv0=self.obj_rect_v(o) if o.kind not in LINE_KINDS else None,
+                              grab=self._grab_offset(o, h, cx, cy))
             return
         hit = self.hit_test(cx, cy)
         if hit:
@@ -2022,15 +2765,16 @@ class PDFEditor(tk.Tk):
         if m == "resize":
             self.canvas.delete("tmp")
             o, h = d["obj"], d["handle"]
+            cx, cy = cx - d["grab"][0], cy - d["grab"][1]
             pv = self.c2v(cx, cy)
             if o.kind in LINE_KINDS:
                 other = self.p2c(o.p1 if h == "p0" else o.p0)
-                self.canvas.create_line(other[0], other[1], cx, cy, fill="#0078d7", dash=(4, 3), tags="tmp")
+                self.canvas.create_line(other[0], other[1], cx, cy, fill=ui.ACCENT, dash=(4, 3), tags="tmp")
             else:
                 r = self.resized_rect_v(d["rv0"], h, pv, keep_ratio=(o.kind == "image"))
                 x0, y0 = self.v2c(r.x0, r.y0)
                 x1, y1 = self.v2c(r.x1, r.y1)
-                self.canvas.create_rectangle(x0, y0, x1, y1, outline="#0078d7", dash=(4, 3), tags="tmp")
+                self.canvas.create_rectangle(x0, y0, x1, y1, outline=ui.ACCENT, dash=(4, 3), tags="tmp")
             return
         if m == "create":
             t = self.active_tool()
@@ -2039,16 +2783,16 @@ class PDFEditor(tk.Tk):
             if t == "text":
                 return
             if t == "oval":
-                self.canvas.create_oval(x0, y0, cx, cy, outline="#0078d7", width=2, tags="tmp")
+                self.canvas.create_oval(x0, y0, cx, cy, outline=ui.ACCENT, width=2, tags="tmp")
             elif t == "triangle":
                 self.canvas.create_polygon((x0 + cx) / 2, min(y0, cy), max(x0, cx), max(y0, cy),
-                                           min(x0, cx), max(y0, cy), outline="#0078d7", fill="",
+                                           min(x0, cx), max(y0, cy), outline=ui.ACCENT, fill="",
                                            width=2, tags="tmp")
             elif t in LINE_KINDS:
-                self.canvas.create_line(x0, y0, cx, cy, fill="#0078d7", width=2, tags="tmp",
+                self.canvas.create_line(x0, y0, cx, cy, fill=ui.ACCENT, width=2, tags="tmp",
                                         arrow={"arrow": "last", "darrow": "both"}.get(t))
             else:
-                self.canvas.create_rectangle(x0, y0, cx, cy, outline="#0078d7", width=2,
+                self.canvas.create_rectangle(x0, y0, cx, cy, outline=ui.ACCENT, width=2,
                                              dash=(4, 3), tags="tmp")
 
     def on_release(self, e):
@@ -2074,7 +2818,7 @@ class PDFEditor(tk.Tk):
             return
         if m == "resize":
             o = d["obj"]
-            self.apply_resize(o, d["handle"], d["rv0"], self.c2v(cx, cy))
+            self.apply_resize(o, d["handle"], d["rv0"], self.c2v(cx - d["grab"][0], cy - d["grab"][1]))
             self.commit(d["pre"], "크기 조절")
             return
         # 생성
@@ -2253,9 +2997,10 @@ class PDFEditor(tk.Tk):
         else:
             pv = fitz.Point(pv.x + TEXT_PAD, pv.y + TEXT_PAD)
         f, fg, bg, just = self._editor_style(o)
-        t = tk.Text(self.canvas, wrap="none", undo=True, bd=0, padx=0, pady=0, relief="flat",
+        ipx, ipy = ui.px(4), ui.px(2)               # 입력창 안쪽 여백 (글자가 테두리에 붙지 않게)
+        t = tk.Text(self.canvas, wrap="none", undo=True, bd=0, padx=ipx, pady=ipy, relief="flat",
                     font=f, fg=fg, bg=bg, insertbackground=fg, insertwidth=2,
-                    highlightthickness=1, highlightcolor="#0078d7", highlightbackground="#0078d7",
+                    highlightthickness=1, highlightcolor=ui.ACCENT, highlightbackground=ui.ACCENT,
                     width=1, height=1)
         t.tag_configure("al", justify=just)
         if o is not None:
@@ -2264,8 +3009,9 @@ class PDFEditor(tk.Tk):
             self.canvas.itemconfig("o%d" % o.id, state="hidden")
             self.canvas.delete("sel")
         cx, cy = self.v2c(pv.x, pv.y)
-        win = self.canvas.create_window(cx - 1, cy - 1, anchor="nw", window=t, tags="editor")
-        self._ed = {"w": t, "win": win, "font": f, "obj": o, "page": self.cur, "pv": pv}
+        # 여백만큼 왼쪽 위로 옮겨 놓아 확정 뒤 글자 위치가 그대로이게
+        win = self.canvas.create_window(cx - 1 - ipx, cy - 1 - ipy, anchor="nw", window=t, tags="editor")
+        self._ed = {"w": t, "win": win, "font": f, "obj": o, "page": self.cur, "pv": pv, "pad": (ipx, ipy)}
         t.bind("<Control-Return>", lambda e: (self.finish_inline_edit(), "break")[1])
         t.bind("<Escape>", lambda e: (self.finish_inline_edit(cancel=True), "break")[1])
         t.bind("<KeyRelease>", lambda e: self._inline_fit())
@@ -2284,8 +3030,9 @@ class PDFEditor(tk.Tk):
         t, f = ed["w"], ed["font"]
         t.tag_add("al", "1.0", "end")
         lines = t.get("1.0", "end-1c").split("\n")
-        w = max(f.measure(l) for l in lines) + f.measure("M") + 4
-        h = len(lines) * f.metrics("linespace") + 4
+        ipx, ipy = ed.get("pad", (0, 0))
+        w = max(f.measure(l) for l in lines) + f.measure("M") + 4 + 2 * ipx
+        h = len(lines) * f.metrics("linespace") + 4 + 2 * ipy
         self.canvas.itemconfig(ed["win"], width=max(w, 20), height=h)
 
     def _inline_restyle(self):
@@ -2309,8 +3056,13 @@ class PDFEditor(tk.Tk):
             fw = None
         if fw is None or fw is w:          # 다른 프로그램으로 잠시 전환 -> 계속 입력
             return
-        if isinstance(fw, (ttk.Combobox, ttk.Spinbox, tk.Spinbox, ttk.Entry)) and fw is not self.page_entry:
-            return                           # 입력 중 속성 패널 조작 -> 계속 입력
+        try:
+            prop = getattr(fw, "jp_prop", False) or getattr(fw.winfo_toplevel(), "jp_prop", False)
+        except (KeyError, tk.TclError):
+            prop = False
+        if prop or (isinstance(fw, (ttk.Combobox, ttk.Spinbox, tk.Spinbox, ttk.Entry))
+                    and fw is not self.page_entry):
+            return                           # 입력 중 속성 카드 조작(크기 칸·글꼴 목록 등) -> 계속 입력
         self.finish_inline_edit()
 
     def finish_inline_edit(self, cancel=False):
@@ -2325,6 +3077,7 @@ class PDFEditor(tk.Tk):
             ed["w"].destroy()
         except tk.TclError:
             pass
+        self.after_idle(self.ime.sync)          # 입력창이 없어졌으니 IME 문맥도 초점에 맞춘다
         o = ed["obj"]
         if self.doc is None or ed["page"] != self.cur or self.page_img is None:
             return
@@ -2447,7 +3200,7 @@ class PDFEditor(tk.Tk):
 
     def _set_color(self, key, hexv):
         self.colors[key] = hexv
-        self.color_btns[key].config(bg=hexv, activebackground=hexv)
+        self.swatches[key].refresh()
 
     def on_prop_var(self, *_a):
         if self._loading:
@@ -2500,19 +3253,36 @@ class PDFEditor(tk.Tk):
 
     # ---------------------------------------------------------- 레이어 목록 / 조작
     def layer_label(self, o):
-        return "%s %s %s" % ("●" if o.visible else "○", KIND_ICON[o.kind], o.label())
+        """레이어 행 이름 (표시/숨김 눈과 종류 아이콘은 행에 따로 그린다)"""
+        return o.label()
+
+    @staticmethod
+    def layer_color(o):
+        """레이어 행 종류 아이콘 색 = 개체 색"""
+        if o.kind in ("text", "highlight"):
+            return o.color
+        return None if o.kind == "image" else o.stroke
 
     def refresh_layer_list(self):
         self._syncing_layers = True
         try:
             self.layer_tree.delete(*self.layer_tree.get_children())
+            n = 0
             if self.doc is not None and self.cur < len(self.layers):
                 for o in reversed(self.layers[self.cur]):
-                    self.layer_tree.insert("", "end", iid=str(o.id), text=self.layer_label(o))
+                    self.layer_tree.insert("", "end", iid=str(o.id), text=self.layer_label(o), kind=o.kind,
+                                           color=self.layer_color(o), visible=o.visible)
+                n = len(self.layers[self.cur])
+            self.layer_count.configure(text="· %d" % n)
             if self.sel_id is not None and self.layer_tree.exists(str(self.sel_id)):
                 self.layer_tree.selection_set(str(self.sel_id))
         finally:
             self._syncing_layers = False
+        self._sync_enabled()
+        if self._pref_rows() != getattr(self, "_lay_pref_rows", None):
+            self._layout_right()            # 4·5번째 행이 생기면 레이어 카드를 그만큼 늘린다
+        else:
+            self._size_layer_list()         # 목록 높이 = 행 수 (도구 줄이 바로 아래)
 
     def sync_layer_selection(self):
         self._syncing_layers = True
@@ -2586,11 +3356,16 @@ class PDFEditor(tk.Tk):
         o = self.need_sel()
         if o is None:
             return
-        n = simpledialog.askstring(APP_TITLE, "레이어 이름 (비우면 기본 이름):", initialvalue=o.name, parent=self)
+        cur = o.label()                     # 지금 보이는 이름을 채워 두고 전체 선택
+        n = ui.ask_string(self, APP_TITLE, "레이어 이름 (비우면 기본 이름)", initialvalue=cur,
+                          heading="레이어 이름 변경")
         if n is None:
             return
+        n = n.strip()
+        if not o.name and n == cur:         # 기본 이름 그대로 확인 -> 이름 없음 유지
+            return
         pre = self.snapshot(False)
-        o.name = n.strip()
+        o.name = n
         self.commit(pre, None)
 
     def edit_text_selected(self):
@@ -2763,8 +3538,8 @@ class PDFEditor(tk.Tk):
         if not sel:
             return
         n = len(self.doc)
-        t = simpledialog.askinteger(APP_TITLE, "선택한 페이지를 몇 번째 위치로 옮길까요? (1~%d)" % n,
-                                    minvalue=1, maxvalue=n, parent=self)
+        t = ui.ask_integer(self, APP_TITLE, "선택한 페이지를 몇 번째 위치로 옮길까요? (1~%d)" % n,
+                           minvalue=1, maxvalue=n, initialvalue=sel[0] + 1, heading="페이지 위치 이동")
         if not t:
             return
         s = set(sel)
@@ -2817,6 +3592,7 @@ class PDFEditor(tk.Tk):
         sel = self.selected_pages()
         at = len(self.doc) if where == "end" else (max(sel) if sel else self.cur) + 1
         first = at
+        was_modified = self.modified
         self.push_undo(structural=True)
         try:
             for f in files:
@@ -2824,9 +3600,8 @@ class PDFEditor(tk.Tk):
                 if src is None:
                     continue
                 if len(files) == 1 and len(src) > 1:
-                    txt = simpledialog.askstring(
-                        APP_TITLE, "가져올 페이지 범위 (예: 1-3,5)\n비워두면 전체 %d쪽" % len(src),
-                        parent=self)
+                    txt = ui.ask_string(self, APP_TITLE, "가져올 페이지 범위 (예: 1-3,5)\n비워두면 전체 %d쪽"
+                                        % len(src), heading="가져올 페이지")
                     if txt and txt.strip():
                         idx = [i for _, g in parse_ranges(txt, len(src)) for i in g]
                         src.select(idx)
@@ -2838,8 +3613,10 @@ class PDFEditor(tk.Tk):
             self.undo(quiet=True)
             messagebox.showerror(APP_TITLE, "삽입 실패:\n%s" % e)
             return
-        if at == first:
+        if at == first:                         # 하나도 못 넣음: 실행 취소 기록·수정 표시를 되돌린다
             self.undo_stack.pop()
+            self.modified = was_modified
+            self.update_title()                 # 상단 바 실행 취소 아이콘 상태도 다시
             return
         self.refresh_thumbs(select=list(range(first, at)))
         self.set_status("%d페이지 삽입됨" % (at - first))
@@ -2859,27 +3636,27 @@ class PDFEditor(tk.Tk):
             return
         n = len(self.doc)
         sel = self.selected_pages()
-        win = tk.Toplevel(self)
-        win.title("PDF 분할 / 추출")
-        win.transient(self)
+        P = ui.px
+        win = ui.Dialog(self, APP_TITLE, heading="분할 / 추출",
+                        sub="레이어 개체는 분할된 PDF에 합쳐져 저장됩니다.")
         mode = tk.StringVar(value="sel")
         rng = tk.StringVar(value="1-%d" % max(1, n // 2))
         every = tk.IntVar(value=1)
-        fr = ttk.Frame(win, padding=12)
-        fr.pack()
-        ttk.Radiobutton(fr, text="선택한 %d페이지를 새 PDF 1개로 추출" % len(sel), value="sel",
-                        variable=mode).grid(row=0, column=0, columnspan=2, sticky="w", pady=3)
-        ttk.Radiobutton(fr, text="페이지 범위별로 분할 (범위마다 파일 1개)", value="ranges",
-                        variable=mode).grid(row=1, column=0, columnspan=2, sticky="w", pady=3)
-        ttk.Entry(fr, textvariable=rng, width=28).grid(row=2, column=1, sticky="w")
-        ttk.Label(fr, text="예: 1-3, 4-6, 7").grid(row=2, column=0, sticky="e", padx=4)
-        ttk.Radiobutton(fr, text="N쪽씩 분할", value="every", variable=mode).grid(
-            row=3, column=0, sticky="w", pady=3)
-        ttk.Spinbox(fr, from_=1, to=max(1, n), textvariable=every, width=6).grid(row=3, column=1, sticky="w")
-        ttk.Radiobutton(fr, text="1쪽씩 전부 분할", value="each", variable=mode).grid(
-            row=4, column=0, columnspan=2, sticky="w", pady=3)
-        ttk.Label(fr, text="※ 레이어 개체는 분할된 PDF에 합쳐져 저장됩니다.", foreground="#555").grid(
-            row=5, column=0, columnspan=2, sticky="w")
+        fr = tk.Frame(win.body, bg=ui.PANEL)
+        fr.pack(fill="x")
+        ui.Radio(fr, "선택한 %d페이지를 새 PDF 1개로 추출" % len(sel), mode, "sel").grid(
+            row=0, column=0, columnspan=2, sticky="w", pady=P(4))
+        ui.Radio(fr, "페이지 범위별로 분할 (범위마다 파일 1개)", mode, "ranges").grid(
+            row=1, column=0, columnspan=2, sticky="w", pady=P(4))
+        ui.label(fr, "예: 1-3, 4-6, 7", 13, fg=ui.TEXT2).grid(row=2, column=0, sticky="e", padx=(P(28), P(10)))
+        ent = ui.Entry(fr, width=220, textvariable=rng)
+        ent.grid(row=2, column=1, sticky="w", pady=(0, P(4)))
+        ent.entry.bind("<FocusIn>", lambda e: mode.set("ranges"), add="+")
+        ui.Radio(fr, "N쪽씩 분할", mode, "every").grid(row=3, column=0, sticky="w", pady=P(4))
+        spin = ui.SpinBox(fr, every, 1, max(1, n), 1, width=96)
+        spin.grid(row=3, column=1, sticky="w", pady=P(4))
+        spin.entry.bind("<FocusIn>", lambda e: mode.set("every"), add="+")
+        ui.Radio(fr, "1쪽씩 전부 분할", mode, "each").grid(row=4, column=0, columnspan=2, sticky="w", pady=P(4))
 
         def run():
             try:
@@ -2913,16 +3690,16 @@ class PDFEditor(tk.Tk):
                     self.save_pages(idx, unique_path(os.path.join(folder, "%s_p%s.pdf" % (base, label))))
                 messagebox.showinfo(APP_TITLE, "%d개 파일 저장 완료:\n%s" % (len(parts), folder), parent=win)
                 win.destroy()
-            except ValueError as e:
+            except (ValueError, tk.TclError) as e:
                 messagebox.showerror(APP_TITLE, str(e), parent=win)
             except Exception as e:
                 messagebox.showerror(APP_TITLE, "분할 실패:\n%s" % e, parent=win)
 
-        bar = ttk.Frame(fr)
-        bar.grid(row=6, column=0, columnspan=2, pady=(10, 0))
-        ttk.Button(bar, text="실행", command=run).pack(side="left", padx=4)
-        ttk.Button(bar, text="닫기", command=win.destroy).pack(side="left", padx=4)
-        win.grab_set()
+        win.run, win.mode = run, mode            # (점검용)
+        win.button("실행", run, kind="primary", icon="split")
+        win.button("닫기", win.destroy)
+        win.show(modal=True)
+        return win
 
 
 def selftest(logpath):
@@ -2973,7 +3750,22 @@ def selftest(logpath):
         res = render_obj_png(objs[3], geo, 1.5)
         img = tk.PhotoImage(data=res[0])
         chk("투명 PNG 개체 렌더(Tk)", img.width() > 10 and img.height() > 10, "%dx%d" % (img.width(), img.height()))
+        # v2.0: 내장 SVG 아이콘·둥근 카드 모양이 그려지는지 (exe 안에서도)
+        ui.init(root, 1.0)
+        n_ok, n_all, rr = ui.self_check(root)
+        chk("v2.0 아이콘·카드 렌더", n_all >= 50 and n_ok == n_all and rr == (40, 30),
+            "아이콘 %d/%d" % (n_ok, n_all))
         root.destroy()
+        # v2.0: 새 화면 전체가 만들어지고 예전 이름(tree·layer_tree·status 등)이 그대로 있는지
+        app = PDFEditor()
+        app.withdraw()
+        app.update_idletasks()
+        names = ("tree", "layer_tree", "page_entry", "page_total", "zoom_lbl", "status", "coord_lbl",
+                 "canvas", "font_cb", "swatches", "rail", "props_card", "layers_card")
+        missing = [k for k in names if not hasattr(app, k)]
+        chk("v2.0 화면 구성", not missing and set(app.swatches) == set(app.colors),
+            "없음: %s" % ", ".join(missing) if missing else "부품 %d개" % len(names))
+        app.destroy()
         lay = json.dumps([o.to_dict() for o in objs], ensure_ascii=False)
         back = [Obj.from_dict(d) for d in json.loads(lay)]
         zp = os.path.join(tmp, "t.pdfedit")
