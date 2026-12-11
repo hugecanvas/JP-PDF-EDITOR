@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>JP-PDF EDITOR 디자인 시안 비교</title>
+<style>
+  body { margin: 0; background: #F7F8FA; color: #1F2937; font-family: "Segoe UI", "Malgun Gothic", sans-serif; }
+  header { padding: 28px 40px 8px; }
+  h1 { font-size: 22px; margin: 0 0 6px; }
+  p.lead { margin: 0; color: #6B7280; font-size: 14px; }
+  section { margin: 24px 40px 40px; background: #fff; border: 1px solid #E5E7EB; border-radius: 10px; padding: 20px 24px 24px; }
+  h2 { font-size: 18px; margin: 0 0 4px; }
+  h2 span { display: inline-block; background: #4F46E5; color: #fff; border-radius: 6px; padding: 1px 9px; margin-right: 8px; }
+  ul { margin: 6px 0 14px; padding-left: 20px; color: #374151; font-size: 14px; line-height: 1.7; }
+  img { width: 100%; border: 1px solid #E5E7EB; border-radius: 6px; display: block; }
+  .before { opacity: .95; }
+</style>
+</head>
+<body>
+<header>
+  <h1>JP-PDF EDITOR 디자인 시안 비교 — 컨셉: Clean Studio · 도구 레일형</h1>
+  <p class="lead">A·B는 Tkinter로 그대로 옮길 수 있게 만든 정밀 시안(HTML 렌더링), C는 ChatGPT 이미지 생성 시안입니다. 맨 아래는 현재 v1.2.1 화면입니다.</p>
+</header>
+
+<section>
+  <h2><span>A</span>Studio — 모든 정보가 한눈에</h2>
+  <ul>
+    <li>상단 바 가운데에 페이지 이동(◀ 1/5 ▶)·확대(− 140% +)</li>
+    <li>오른쪽 패널: 속성(위) + 레이어(아래)를 함께 표시</li>
+    <li>얇고 차분한 선, 작은 글자 — 문서 영역을 넓게 사용</li>
+  </ul>
+  <img src="mockup_A.png" alt="시안 A">
+</section>
+
+<section>
+  <h2><span>B</span>Focus — 화면을 더 단순하게</h2>
+  <ul>
+    <li>페이지 이동·확대가 문서 아래쪽 가운데의 떠 있는 둥근 막대로 이동, 상단 바는 파일·저장만</li>
+    <li>오른쪽 패널: "속성 | 레이어" 전환 버튼으로 한쪽씩 표시</li>
+  </ul>
+  <img src="mockup_B.png" alt="시안 B">
+</section>
+
+<section>
+  <h2><span>C</span>ChatGPT 시안 — 카드형, 굵고 큼직하게</h2>
+  <ul>
+    <li>구조는 A와 같고(상단 가운데 페이지·확대, 속성+레이어 함께), 각 패널이 둥근 카드처럼 떠 있는 느낌</li>
+    <li>글자·아이콘이 더 크고 굵어 시원하게 보임, 선택 개체의 레이어 행에 ⋯ 메뉴</li>
+    <li>※ 도형 종류 중 마름모·별은 현재 기능에 없으므로 적용 시 기존 7종(사각형·둥근 사각형·원·삼각형·직선·화살표·양쪽 화살표)으로 맞춤</li>
+  </ul>
+  <img src="chatgpt_concept.png" alt="시안 C (ChatGPT)">
+</section>
+
+<section>
+  <h2>공통 컴포넌트 시트 (A·B 기준)</h2>
+  <ul><li>버튼·입력·스와치·슬라이더·메뉴·아이콘 55종 — 어느 시안을 고르든 이 부품들로 구현합니다.</li></ul>
+  <img src="components.png" alt="컴포넌트 시트">
+</section>
+
+<section>
+  <h2>참고: 현재 화면 (v1.2.1)</h2>
+  <img class="before" src="assets/v121_before.png" alt="현재 화면">
+</section>
+</body>
+</html>

@@ -1,0 +1,335 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>JP-PDF EDITOR — Clean Studio 컴포넌트 시트</title>
+<link rel="stylesheet" href="studio.css">
+<script src="icons.js"></script>
+<style>
+  body { background: var(--bg); position: relative; }
+  .card { position: absolute; background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 16px; }
+  .card > h3 { font-size: 14px; font-weight: 700; height: 20px; line-height: 20px; margin-bottom: 12px; display: flex; align-items: center; gap: 8px; white-space: nowrap; }
+  .card > h3 .cap { font-size: 12px; font-weight: 400; color: var(--muted); }
+  .cap { font-size: 12px; color: var(--muted); white-space: nowrap; }
+  .lbl { font-size: 12px; color: var(--text2); white-space: nowrap; }
+  .row { display: flex; align-items: center; }
+  /* header */
+  .sheet-head { position: absolute; left: 20px; top: 14px; right: 20px; height: 32px; display: flex; align-items: center; }
+  .sheet-head .t { font-size: 14px; font-weight: 700; margin-left: 10px; white-space: nowrap; }
+  .tokens { margin-left: auto; display: flex; gap: 12px; }
+  .tok { display: flex; align-items: center; gap: 5px; font-size: 12px; color: var(--text2); white-space: nowrap; }
+  .tok i { width: 14px; height: 14px; border-radius: 3px; display: block; border: 1px solid var(--border); }
+  /* button grid */
+  .bgrid { display: grid; grid-template-columns: 40px 112px 134px 52px 40px 40px; column-gap: 4px; row-gap: 8px; align-items: center; }
+  .bgrid .h { font-size: 12px; color: var(--muted); white-space: nowrap; }
+  /* icon grid */
+  .igrid { display: grid; grid-template-columns: repeat(13, 117px); }
+  .icell { height: 34px; display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--text2); white-space: nowrap; padding-left: 4px; }
+  .icell .ic { color: var(--text); }
+  .icell .ic, .icell .ic svg { width: 20px; height: 20px; }
+  .caret { display: inline-block; width: 1px; height: 16px; background: var(--text); margin-left: -4px; }
+  .mini { position: relative; border-radius: 6px; overflow: hidden; }
+  .swc { width: 56px; display: flex; flex-direction: column; align-items: center; gap: 6px; }
+</style>
+</head>
+<body>
+
+<!-- ===== header + tokens ===== -->
+<div class="sheet-head">
+  <div class="logo">JP</div>
+  <div class="t">Clean Studio 컴포넌트 시트</div>
+  <div class="tokens">
+    <div class="tok"><i style="background:#F7F8FA"></i>앱 #F7F8FA</div>
+    <div class="tok"><i style="background:#FFFFFF"></i>패널 #FFFFFF</div>
+    <div class="tok"><i style="background:#E9ECF1"></i>캔버스 #E9ECF1</div>
+    <div class="tok"><i style="background:#E5E7EB"></i>테두리 #E5E7EB</div>
+    <div class="tok"><i style="background:#1F2937;border-color:#1F2937"></i>글자 #1F2937</div>
+    <div class="tok"><i style="background:#6B7280;border-color:#6B7280"></i>보조 #6B7280</div>
+    <div class="tok"><i style="background:#9CA3AF;border-color:#9CA3AF"></i>흐림 #9CA3AF</div>
+    <div class="tok"><i style="background:#4F46E5;border-color:#4F46E5"></i>강조 #4F46E5</div>
+    <div class="tok"><i style="background:#4338CA;border-color:#4338CA"></i>강조 호버 #4338CA</div>
+    <div class="tok"><i style="background:#EEF2FF;border-color:#C7D2FE"></i>틴트 #EEF2FF / #C7D2FE</div>
+    <div class="tok"><i style="background:#DC2626;border-color:#DC2626"></i>위험 #DC2626</div>
+    <div class="tok"><i style="background:#059669;border-color:#059669"></i>성공 #059669</div>
+  </div>
+</div>
+
+<!-- ================= COLUMN 1  (x 20, w 470) ================= -->
+<div class="card" style="left:20px;top:60px;width:470px;height:242px">
+  <h3>버튼 <span class="cap">높이 32 · 라운드 6 · 좌우 여백 12 · 아이콘 16</span></h3>
+  <div class="bgrid">
+    <div></div><div class="h">주 버튼</div><div class="h">보조 버튼</div><div class="h">고스트</div><div class="h">아이콘</div><div class="h">삭제</div>
+
+    <div class="lbl">기본</div>
+    <div><div class="btn btn-primary"><span class="ic" data-i="save-pdf"></span>PDF로 저장</div></div>
+    <div><div class="btn btn-secondary"><span class="ic" data-i="save-project"></span>작업파일 저장</div></div>
+    <div><div class="btn btn-ghost" style="padding:0 8px">파일</div></div>
+    <div><div class="ibtn"><span class="ic" data-i="open"></span></div></div>
+    <div><div class="ibtn"><span class="ic" data-i="trash"></span></div></div>
+
+    <div class="lbl">호버</div>
+    <div><div class="btn btn-primary hover"><span class="ic" data-i="save-pdf"></span>PDF로 저장</div></div>
+    <div><div class="btn btn-secondary hover"><span class="ic" data-i="save-project"></span>작업파일 저장</div></div>
+    <div><div class="btn btn-ghost hover" style="padding:0 8px">파일</div></div>
+    <div><div class="ibtn hover"><span class="ic" data-i="open"></span></div></div>
+    <div><div class="ibtn danger-h"><span class="ic" data-i="trash"></span></div></div>
+
+    <div class="lbl">누름</div>
+    <div><div class="btn btn-primary pressed"><span class="ic" data-i="save-pdf"></span>PDF로 저장</div></div>
+    <div><div class="btn btn-secondary pressed"><span class="ic" data-i="save-project"></span>작업파일 저장</div></div>
+    <div><div class="btn btn-ghost pressed" style="padding:0 8px">파일</div></div>
+    <div><div class="ibtn pressed"><span class="ic" data-i="open"></span></div></div>
+    <div><div class="ibtn danger-h" style="background:#FEE2E2"><span class="ic" data-i="trash"></span></div></div>
+
+    <div class="lbl">비활성</div>
+    <div><div class="btn btn-primary disabled"><span class="ic" data-i="save-pdf"></span>PDF로 저장</div></div>
+    <div><div class="btn btn-secondary disabled"><span class="ic" data-i="save-project"></span>작업파일 저장</div></div>
+    <div><div class="btn btn-ghost disabled" style="padding:0 8px">파일</div></div>
+    <div><div class="ibtn disabled"><span class="ic" data-i="open"></span></div></div>
+    <div><div class="ibtn disabled"><span class="ic" data-i="trash"></span></div></div>
+  </div>
+</div>
+
+<div class="card" style="left:20px;top:318px;width:470px;height:184px">
+  <h3>입력 <span class="cap">높이 32 · 테두리 1 · 포커스 = 강조색 테두리 + 틴트 안쪽선</span></h3>
+  <div class="row" style="gap:16px">
+    <div><div class="lbl" style="margin-bottom:6px">텍스트 입력</div><div class="input" style="width:210px">검토 완료</div></div>
+    <div><div class="lbl" style="margin-bottom:6px">포커스</div><div class="input focus" style="width:210px">검토 완료<span class="caret"></span></div></div>
+  </div>
+  <div class="row" style="gap:16px;margin-top:12px">
+    <div><div class="lbl" style="margin-bottom:6px">콤보박스</div><div class="input combo" style="width:210px">맑은 고딕<span class="ic s16" data-i="chevron-down"></span></div></div>
+    <div><div class="lbl" style="margin-bottom:6px">스핀박스</div><div class="input stepper" style="width:88px">14<div class="steps"><span><span class="ic" data-i="chevron-up"></span></span><span><span class="ic" data-i="chevron-down"></span></span></div></div></div>
+    <div><div class="lbl" style="margin-bottom:6px">페이지 번호</div><div class="row" style="height:32px"><div class="pageinput">1</div><span class="of">/ 5</span></div></div>
+  </div>
+</div>
+
+<div class="card" style="left:20px;top:518px;width:470px;height:202px">
+  <h3>탭 · 토글 · 체크박스</h3>
+  <div class="row" style="gap:16px">
+    <div style="width:211px"><div class="seg"><div class="on">속성</div><div>레이어</div></div><div class="cap" style="margin-top:6px">활성 · 기본</div></div>
+    <div style="width:211px"><div class="seg"><div class="on">속성</div><div class="hover">레이어</div></div><div class="cap" style="margin-top:6px">활성 · 호버 (글자색만 진하게)</div></div>
+  </div>
+  <div class="row" style="gap:24px;margin-top:16px">
+    <div class="tgl-row"><span class="toggle on"></span>배경 없음</div>
+    <div class="tgl-row"><span class="toggle"></span>채우기 없음</div>
+    <div class="tgl-row" style="color:var(--muted)"><span class="toggle disabled"></span>비활성</div>
+    <span class="cap" style="margin-left:auto">32×18 · 손잡이 14</span>
+  </div>
+  <div class="row" style="gap:24px;margin-top:16px">
+    <div class="tgl-row"><span class="cb on"><span class="ic" data-i="check"></span></span>연속 그리기</div>
+    <div class="tgl-row"><span class="cb"></span>연속 그리기</div>
+    <span class="cap" style="margin-left:auto">16×16 · 라운드 4</span>
+  </div>
+</div>
+
+<!-- ================= COLUMN 2 (x 506, w 300) : property panels ================= -->
+<div class="card" style="left:506px;top:60px;width:300px;height:412px">
+  <div class="sec-title">텍스트 <span class="sub">텍스트 도구 · 선택 개체</span></div>
+  <div class="field">
+    <div class="flabel">글꼴</div>
+    <div class="input combo">맑은 고딕<span class="ic s16" data-i="chevron-down"></span></div>
+  </div>
+  <div class="field row" style="gap:12px;align-items:flex-start">
+    <div style="width:96px">
+      <div class="flabel">크기</div>
+      <div class="input stepper">14<div class="steps"><span><span class="ic" data-i="chevron-up"></span></span><span><span class="ic" data-i="chevron-down"></span></span></div></div>
+    </div>
+    <div style="flex:1">
+      <div class="flabel">정렬</div>
+      <div class="seg" style="height:32px">
+        <div class="on" title="왼쪽"><span class="ic" data-i="align-left"></span></div>
+        <div title="가운데"><span class="ic" data-i="align-center"></span></div>
+        <div title="오른쪽"><span class="ic" data-i="align-right"></span></div>
+      </div>
+    </div>
+  </div>
+  <div class="field">
+    <div class="flabel">굵기</div>
+    <div class="seg txt12"><div class="on">보통</div><div>약간 굵게</div><div>굵게</div><div>아주 굵게</div></div>
+  </div>
+  <div class="field">
+    <div class="flabel">글자색 <span class="val">#000000</span></div>
+    <div class="sw-row">
+      <div class="sw on"><i style="background:#000000"></i></div>
+      <div class="sw"><i style="background:#DC2626"></i></div>
+      <div class="sw"><i style="background:#E8590C"></i></div>
+      <div class="sw"><i style="background:#F59E0B"></i></div>
+      <div class="sw"><i style="background:#059669"></i></div>
+      <div class="sw"><i style="background:#2563EB"></i></div>
+      <div class="sw"><i style="background:#4F46E5"></i></div>
+      <div class="sw"><i class="w" style="background:#FFFFFF"></i></div>
+      <div class="sw"><i class="add"><span class="ic" data-i="plus"></span></i></div>
+    </div>
+  </div>
+  <div class="field">
+    <div class="flabel">배경색 <span class="tgl-row" style="color:var(--text)">배경 없음<span class="toggle on"></span></span></div>
+    <div class="sw-row">
+      <div class="sw"><i class="w" style="background:#FFFFFF"></i></div>
+      <div class="sw"><i style="background:#FFF59D"></i></div>
+      <div class="sw"><i style="background:#FEE2E2"></i></div>
+      <div class="sw"><i style="background:#FFEDD5"></i></div>
+      <div class="sw"><i style="background:#D1FAE5"></i></div>
+      <div class="sw"><i style="background:#DBEAFE"></i></div>
+      <div class="sw"><i style="background:#EEF2FF"></i></div>
+      <div class="sw"><i style="background:#E5E7EB"></i></div>
+      <div class="sw"><i class="add"><span class="ic" data-i="plus"></span></i></div>
+    </div>
+  </div>
+</div>
+
+<div class="card" style="left:506px;top:488px;width:300px;height:190px">
+  <div class="sec-title">형광펜 <span class="sub">형광펜 도구</span></div>
+  <div class="field">
+    <div class="flabel">색상 <span class="val">#FFE34D</span></div>
+    <div class="sw-row">
+      <div class="sw on"><i style="background:#FFE34D"></i></div>
+      <div class="sw"><i style="background:#A3E635"></i></div>
+      <div class="sw"><i style="background:#5EEAD4"></i></div>
+      <div class="sw"><i style="background:#7DD3FC"></i></div>
+      <div class="sw"><i style="background:#F9A8D4"></i></div>
+      <div class="sw"><i style="background:#FDBA74"></i></div>
+      <div class="sw"><i style="background:#C4B5FD"></i></div>
+      <div class="sw"><i style="background:#D1D5DB"></i></div>
+      <div class="sw"><i class="add"><span class="ic" data-i="plus"></span></i></div>
+    </div>
+  </div>
+  <div class="field">
+    <div class="flabel">불투명도</div>
+    <div class="srow">
+      <div class="slider"><div class="track"></div><div class="fill" style="width:57px"></div><div class="knob" style="left:64px"></div></div>
+      <div class="valbox">40<span class="u">%</span></div>
+    </div>
+  </div>
+</div>
+
+<!-- ================= COLUMN 3 (x 822, w 370) ================= -->
+<div class="card" style="left:822px;top:60px;width:370px;height:162px">
+  <h3>슬라이더 <span class="cap">트랙 4 · 손잡이 14 · 값 상자 72×28 · 불투명도 10–100</span></h3>
+  <div class="row" style="gap:12px">
+    <span class="lbl" style="width:60px">기본</span>
+    <div class="slider"><div class="track"></div><div class="fill" style="width:55px"></div><div class="knob" style="left:62px"></div></div>
+    <div class="valbox">40<span class="u">%</span></div>
+  </div>
+  <div class="row" style="gap:12px;margin-top:8px">
+    <span class="lbl" style="width:60px">호버·끌기</span>
+    <div class="slider hover"><div class="track"></div><div class="fill" style="width:92px"></div><div class="knob" style="left:99px"></div></div>
+    <div class="valbox">60<span class="u">%</span></div>
+  </div>
+  <div class="row" style="gap:12px;margin-top:8px">
+    <span class="lbl" style="width:60px">비활성</span>
+    <div class="slider disabled"><div class="track"></div><div class="fill" style="width:55px"></div><div class="knob" style="left:62px"></div></div>
+    <div class="valbox" style="background:var(--bg);color:var(--muted)">40<span class="u">%</span></div>
+  </div>
+</div>
+
+<div class="card" style="left:822px;top:238px;width:370px;height:114px">
+  <h3>색상 스와치 <span class="cap">칸 28 · 원 24 · 선택 링 2 + 흰 간격 1</span></h3>
+  <div class="row">
+    <div class="swc"><div class="sw"><i style="background:#2563EB"></i></div><span class="cap">기본</span></div>
+    <div class="swc"><div class="sw hover"><i style="background:#2563EB"></i></div><span class="cap">호버</span></div>
+    <div class="swc"><div class="sw on"><i style="background:#E8590C"></i></div><span class="cap">선택</span></div>
+    <div class="swc"><div class="sw"><i class="w" style="background:#FFFFFF"></i></div><span class="cap">흰색</span></div>
+    <div class="swc"><div class="sw on"><i class="none"><svg width="18" height="18" viewBox="0 0 18 18"><line x1="3.5" y1="14.5" x2="14.5" y2="3.5" stroke="#9CA3AF" stroke-width="1.5" stroke-linecap="round"/></svg></i></div><span class="cap">없음</span></div>
+    <div class="swc"><div class="sw"><i class="add"><span class="ic" data-i="plus"></span></i></div><span class="cap">직접 선택</span></div>
+  </div>
+</div>
+
+<div class="card" style="left:822px;top:368px;width:370px;height:194px">
+  <h3>목록 행 <span class="cap">레이어 목록 · 행 32 · 종류 아이콘 = 개체 색</span></h3>
+  <div class="layers" style="margin:0">
+    <div class="lrow"><span class="ic eye" data-i="eye"></span><span class="ic" data-i="arrow" style="color:#E8590C"></span>화살표<span class="cap" style="margin-left:auto">기본</span></div>
+    <div class="lrow hover"><span class="ic eye" data-i="eye"></span><span class="ic" data-i="text" style="color:#C0392B"></span>검토 완료<span class="cap" style="margin-left:auto">호버 #F7F8FA</span></div>
+    <div class="lrow on"><span class="ic eye" data-i="eye"></span><span class="ic" data-i="rrect" style="color:#E8590C"></span>둥근 사각형<span class="cap" style="margin-left:auto;color:var(--accent)">선택 #EEF2FF</span></div>
+    <div class="lrow hidden"><span class="ic eye" data-i="eye-off"></span><span class="ic"><i class="hlbar" style="background:#E5E7EB"></i></span>형광펜<span class="cap" style="margin-left:auto">숨김</span></div>
+  </div>
+</div>
+
+<div class="card" style="left:822px;top:578px;width:370px;height:142px">
+  <h3>스크롤바 <span class="cap">두께 8 · 라운드 4 · 화살표 없음</span></h3>
+  <div class="row" style="gap:12px;align-items:flex-start">
+    <div>
+      <div class="mini" style="width:162px;height:56px;background:var(--canvas)">
+        <div class="vscroll" style="top:2px;height:32px"></div>
+        <div class="hscroll" style="left:2px;width:96px"></div>
+      </div>
+      <div class="cap" style="margin-top:6px">기본 #C5CAD3</div>
+    </div>
+    <div>
+      <div class="mini" style="width:162px;height:56px;background:var(--bg);border:1px solid var(--border)">
+        <div class="vscroll" style="top:10px;height:32px;background:var(--scroll-h)"></div>
+      </div>
+      <div class="cap" style="margin-top:6px">호버·끌기 #A9B0BC</div>
+    </div>
+  </div>
+</div>
+
+<!-- ================= COLUMN 4 (x 1208, w 372) ================= -->
+<div class="card" style="left:1208px;top:60px;width:372px;height:228px">
+  <h3>드롭다운 메뉴 <span class="cap">페이지 패널 + / ⋯</span></h3>
+  <div class="row" style="align-items:flex-start;gap:12px">
+    <div>
+      <div class="ibtn sm pressed"><span class="ic" data-i="plus"></span></div>
+      <div class="dd" style="width:196px;margin-top:4px">
+        <div class="mi"><span class="ic" data-i="page-blank"></span>빈 페이지 추가</div>
+        <div class="mi"><span class="ic" data-i="image"></span>이미지 추가</div>
+        <div class="mi hover"><span class="ic" data-i="file-pdf-insert"></span>PDF 삽입(선택 뒤)</div>
+        <div class="mi"><span class="ic" data-i="merge"></span>PDF 붙이기(맨 끝)</div>
+      </div>
+    </div>
+    <div>
+      <div class="ibtn sm pressed"><span class="ic" data-i="more"></span></div>
+      <div class="dd" style="width:130px;margin-top:4px">
+        <div class="mi"><span class="ic" data-i="page-move"></span>위치 이동…</div>
+        <div class="mi"><span class="ic" data-i="split"></span>분할/추출…</div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="card" style="left:1208px;top:304px;width:372px;height:250px">
+  <h3>드롭다운 메뉴 <span class="cap">레이어 ⋯ 더보기</span></h3>
+  <div class="row" style="align-items:flex-start;gap:16px">
+    <div class="dd" style="width:220px">
+      <div class="mi"><span class="ic" data-i="rename"></span>이름 변경</div>
+      <div class="mi"><span class="ic" data-i="edit-text"></span>내용 수정</div>
+      <div class="msep"></div>
+      <div class="mi hover"><span class="ic" data-i="copy"></span>복사<span class="sc">Ctrl+C</span></div>
+      <div class="mi"><span class="ic" data-i="paste"></span>붙여넣기<span class="sc">Ctrl+V</span></div>
+      <div class="msep"></div>
+      <div class="mi"><span class="ic" data-i="copy-all-pages"></span>모든 페이지에 복사</div>
+    </div>
+    <div class="cap" style="line-height:18px;padding-top:4px">항목 높이 32<br>안쪽 여백 4<br>라운드 8 · 테두리 1<br>그림자 없음</div>
+  </div>
+</div>
+
+<div class="card" style="left:1208px;top:570px;width:372px;height:150px">
+  <h3>툴팁 <span class="cap">#1F2937 · 흰 글자 12 · 높이 26</span></h3>
+  <div class="row" style="gap:8px">
+    <div class="tool on" style="margin:0"><span class="ic" data-i="select"></span></div>
+    <div class="tip">선택/편집 <span class="kbd">V</span></div>
+  </div>
+  <div class="row" style="gap:8px;margin-top:10px">
+    <div class="ibtn hover"><span class="ic" data-i="fit-width"></span></div>
+    <div class="tip">너비 맞춤</div>
+    <div class="ibtn danger-h" style="margin-left:16px"><span class="ic" data-i="trash"></span></div>
+    <div class="tip">삭제 <span class="kbd">Delete</span></div>
+  </div>
+</div>
+
+<!-- ================= ICON GRID ================= -->
+<div class="card" style="left:20px;top:736px;width:1560px;height:248px">
+  <h3>아이콘 <span class="cap">icons.json · 24×24 · 선 1.75 · 둥근 끝/이음 · 표시 18–20px · currentColor를 색으로 치환 후 PyMuPDF로 렌더</span></h3>
+  <div class="igrid" id="igrid"></div>
+</div>
+<script>
+document.addEventListener("DOMContentLoaded", function () {
+  var g = document.getElementById("igrid");
+  Object.keys(window.ICONS).forEach(function (k) {
+    var d = document.createElement("div"); d.className = "icell";
+    d.innerHTML = '<span class="ic">' + window.ICONS[k] + '</span>' + k;
+    g.appendChild(d);
+  });
+});
+</script>
+</body>
+</html>
