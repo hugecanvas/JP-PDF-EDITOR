@@ -197,6 +197,16 @@ ICONS = {
     'keep-tool': '<path d="M9 3.5h6"/><path d="M10 3.5v5.5L7 13h10l-3-4V3.5"/><path d="M12 13v7.5"/>',
     'check': '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
     'close': '<path d="M6 6l12 12"/><path d="M18 6L6 18"/>',
+    # 사용 설명서 (도움말 → 사용 설명서)
+    'book': ('<path d="M3 5h5.5A3.5 3.5 0 0 1 12 8.5V20a2.5 2.5 0 0 0-2.5-2.5H3z"/>'
+             '<path d="M21 5h-5.5A3.5 3.5 0 0 0 12 8.5V20a2.5 2.5 0 0 1 2.5-2.5H21z"/>'),
+    'search': '<circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4.3-4.3"/>',
+    'zoom': '<circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4.3-4.3"/><path d="M11 8.5v5M8.5 11h5"/>',
+    'keyboard': ('<rect x="2.5" y="6" width="19" height="12" rx="2"/>'
+                 '<circle cx="6.5" cy="10" r=".4"/><circle cx="10" cy="10" r=".4"/>'
+                 '<circle cx="14" cy="10" r=".4"/><circle cx="17.5" cy="10" r=".4"/>'
+                 '<path d="M8.5 14h7"/>'),
+    'layout': '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18"/><path d="M9 9v11"/>',
 }
 
 # ============================================================

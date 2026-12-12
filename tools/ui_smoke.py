@@ -1301,6 +1301,159 @@ def _():
     pump(3)
 
 
+@step("사용 설명서 (도움말 → 사용 설명서, F1)")
+def _():
+    import jp_manual
+    check("설명서에 쓴 아이콘이 모두 있음", not jp_manual.missing_icons(), str(jp_manual.missing_icons()))
+    wait(600)               # 앞 단계에서 남은 썸네일 만들기 같은 예약 작업이 끝난 뒤에 잰다
+    m = app.open_menu("도움말")
+    first = next(r[2] for r in m.rows if r[2] is not None)
+    check("도움말 메뉴 첫 항목 = 사용 설명서 (F1)", first[0] == "사용 설명서" and first[2] == "F1"
+          and not m.is_disabled("사용 설명서"))
+    t0 = time.time()
+    menu_click(m, "사용 설명서")
+    pump(3)
+    done = time.time() - t0
+    w = getattr(app, "_manual", None)
+    ok = isinstance(w, jp_manual.ManualWindow) and w.winfo_exists() and w.winfo_viewable()
+    took = (w.painted_at - t0) if ok and w.painted_at else 99.0
+    # 사용자가 기다리는 시간 = 본문이 처음 그려질 때까지 (그 뒤 줄 높이 계산은 Tk가 틈틈이 한다)
+    check("메뉴로 설명서 창 열림 (본문이 보일 때까지) < 1초", ok and took < 1.0,
+          "%.2fs (대기 작업까지 %.2fs)" % (took, done))
+    if not ok:
+        return
+    check("목차 = 장 수, 첫 장 표시", len(w.rows) == len(jp_manual.MANUAL) and w.current == "start"
+          and w.rows["start"].on)
+    wait(200)
+    # 목차 클릭(진짜 이벤트) -> 그 장 제목이 맨 위, 목차 표시
+    bad = []
+    for sec in jp_manual.MANUAL:
+        sid = sec["id"]
+        click(w.rows[sid])
+        pump(2)
+        if w.current != sid or not w.rows[sid].on:
+            bad.append(sid)
+    check("목차 클릭 -> 그 장 표시 (14장 모두)", not bad, str(bad))
+    click(w.rows["text"])
+    pump(2)
+    top = w.text.index("@0,0")
+    check("목차 클릭 -> 그 장 제목이 맨 위", w.text.compare("sec_text", "<=", top)
+          and w.text.compare(top, "<", "sec_text +2l"), "%s / %s" % (top, w.text.index("sec_text")))
+    # 휠로 내리면 (한 칸 = 3줄) 목차 표시가 따라온다
+    y0 = w.text.yview()[0]
+    gen(w.text, "<MouseWheel>", 50, 50, delta=-120)
+    pump(2)
+    one = w.text.index("@0,0")
+    for _i in range(20):
+        gen(w.text, "<MouseWheel>", 50, 50, delta=-120)
+    pump(3)
+    check("휠 스크롤 -> 목차가 지금 읽는 장으로", w.text.yview()[0] > y0 and w._pin is None
+          and w.current == w.section_at_top() and w.current != "text",
+          "%s, 한 칸 뒤 맨 위 %s" % (w.current, one))
+    # 찾기
+    get_focus(w.search)
+    w.q.set("PDF로 저장")
+    wait(300)
+    n = len(w.hits)
+    cur0 = w.cur_hit
+    gen(w.search, "<Return>")
+    pump(2)
+    check("찾기: 결과 칠하기 + Enter = 다음", n >= 5 and cur0 == 0 and w.cur_hit == 1
+          and len(w.text.tag_ranges("cur")) == 2 and "/" in w.hits_lbl.cget("text"), "%d건" % n)
+    # 나머지 결과는 배경 없이 밑줄 (배경은 줄 간격까지 칠해 높이가 들쭉날쭉) - 지금 결과만 배경
+    check("찾기: 나머지는 밑줄, 지금 결과만 배경", not w.text.tag_cget("hit", "background")
+          and str(w.text.tag_cget("hit", "underline")) in ("1", "true", "True")
+          and w.text.tag_cget("cur", "background").upper() == jp_manual.CUR_BG.upper())
+    w.q.set("없는글자zzz")
+    wait(300)
+    check("찾기: 없으면 안내", not w.hits and "없습니다" in w.hits_lbl.cget("text"))
+    gen(w.search, "<Escape>")
+    wait(300)
+    check("찾기 칸 Esc = 지우기 (창은 그대로)", w.q.get() == "" and w.winfo_exists() and not w.text.tag_ranges("hit"))
+    # 키 모양(라벨) : 줄 간격과 상관없이 같은 높이, 숨긴 글로 찾기 가능
+    hs = sorted(set(c.winfo_reqheight() for c in w.chips))
+    check("키 칩 = 라벨, 높이 모두 같음", len(w.chips) >= 40 and len(hs) == 1, "%d개, 높이 %s" % (len(w.chips), hs))
+    w.q.set("Ctrl+Enter")
+    wait(300)
+    chip = w.hits[w.cur_hit][2] if w.hits else None
+    check("찾기: 키 칩 글자도 찾고 칩을 강조", len(w.hits) >= 2 and chip is not None
+          and chip.cget("bg").upper() == jp_manual.CUR_BG.upper(), "%d건" % len(w.hits))
+    w.q.set("")
+    wait(300)
+    check("찾기 지우면 칩 색 원래대로", all(c.cget("bg").upper() == jp_manual.KEY_BG.upper() for c in w.chips))
+    # 문서 끝까지 내리면 마지막 장 표시 + 목차가 그 줄까지 스크롤
+    w.text.yview_moveto(1.0)
+    pump(3)
+    last = jp_manual.MANUAL[-1]["id"]
+    sf = w.nav_sf
+
+    def nav_cut(sid):
+        """강조 줄이 목차 칸 밖이나 '더 있음' 띠 밑으로 가려진 px (0이면 다 보임)"""
+        if not sf.need:
+            return 0
+        r, c = w.rows[sid], sf.canvas
+        top = c.canvasy(0)
+        bottom = top + c.winfo_height() - (sf.more_h if sf.more_shown else 0)
+        return int(max(0, top - r.winfo_y(), r.winfo_y() + r.winfo_height() - bottom))
+    check("문서 끝 -> 마지막 장(%s) 표시, 목차에 다 보임" % last, w.current == last and nav_cut(last) == 0,
+          "%s, 목차 스크롤 %s, 가림 %dpx" % (w.current, sf.need, nav_cut(last)))
+    bad = []
+    for sid in ("start", "view", "pages", "keys", "screen", "faq", "start"):
+        w.goto(sid)
+        pump(2)
+        if w.current != sid or nav_cut(sid):
+            bad.append("%s:%d" % (sid, nav_cut(sid)))
+    check("목차 강조 줄이 가리지 않게 따라감 (위·아래 오가기)", not bad, "목차 스크롤 %s %s" % (sf.need, bad))
+    # 메인 창 실행 취소가 설명서 창에서 일어나지 않게
+    n_undo = len(app.undo_stack)
+    get_focus(w.text)
+    gen(w.text, "<Control-z>")
+    pump(2)
+    check("설명서 창의 Ctrl+Z는 메인 문서를 건드리지 않음", len(app.undo_stack) == n_undo)
+    # F1: 이미 열려 있으면 같은 창을 앞으로 (두 번째 창 없음)
+    app.canvas.event_generate("<F1>")
+    pump(2)
+    wins = [x for x in app.winfo_children() if isinstance(x, jp_manual.ManualWindow)]
+    check("F1 다시 -> 같은 창 하나", len(wins) == 1 and wins[0] is w)
+    gen(w.text, "<Escape>")
+    pump(2)
+    check("Esc -> 설명서 창 닫힘", not w.winfo_exists() and app._manual is None)
+    app.canvas.event_generate("<F1>")
+    pump(3)
+    w2 = getattr(app, "_manual", None)
+    check("F1 -> 설명서 창 새로 열림", isinstance(w2, jp_manual.ManualWindow) and w2.winfo_exists())
+    if w2 is not None:
+        w2.close()
+    pump(2)
+    check("단축키 도움말에 F1 = 사용 설명서", ("사용 설명서", "F1") in pe.HELP_LINES)
+    # 메뉴가 열린 채 F1 -> 메뉴 닫고 설명서가 앞에
+    app.open_menu("파일")
+    pump(2)
+    app.canvas.event_generate("<F1>")
+    pump(3)
+    w3 = getattr(app, "_manual", None)
+    check("메뉴 열린 채 F1 -> 메뉴 닫힘 + 설명서 열림", ui.Flyout.current is None
+          and isinstance(w3, jp_manual.ManualWindow) and w3.winfo_viewable())
+    if w3 is not None:
+        w3.close()
+    pump(2)
+    # 대화상자가 입력을 잡고 있을 때 F1 -> 열지 않고 안내
+    d = tk.Toplevel(app)
+    d.geometry("200x100+50+50")
+    pump(2)
+    d.grab_set()
+    r = app.show_manual()
+    pump(2)
+    check("대화상자(grab) 중 F1 -> 설명서 안 열고 상태 표시줄 안내", r is None and getattr(app, "_manual", None) is None
+          and "대화상자" in app.status.cget("text"), app.status.cget("text"))
+    d.grab_release()
+    d.destroy()
+    pump(2)
+    # 레이어 목록에 포커스가 있어도 복사·복제·선택 해제 키
+    check("레이어 목록 Ctrl+C · Ctrl+D · Esc 연결", all(app.layer_tree.bind(s) for s in
+                                                    ("<Control-c>", "<Control-d>", "<Escape>")))
+
+
 # ---- 결과 -------------------------------------------------------------------
 pump(3)
 old = [c for c in CALLS if c in ("OLD-simpledialog", "ERROR-DIALOG")]
