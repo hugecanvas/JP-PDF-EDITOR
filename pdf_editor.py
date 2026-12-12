@@ -4,7 +4,8 @@ JP-PDF EDITOR  v2.0  -  설치 없이 쓰는 오프라인 PDF 편집기 (레이�
 
  v2.0 변경 (화면 전면 개편, 편집 기능은 그대로)
  * "Clean Studio" 디자인: 흰 상단 명령 바 + 회색 바탕 위에 떠 있는 둥근 카드
-   (도구 레일 · 페이지 패널 · 속성 카드 · 레이어 카드), 강조색 인디고, 선 아이콘 55개
+   (도구 레일 · 페이지 패널 · 속성 카드 · 레이어 카드), 강조색 인디고, 선 아이콘 60개
+ * 도움말 → 사용 설명서 (F1): 목차·찾기가 있는 설명서 창 (jp_manual.py)
  * 속성 패널은 선택한 개체(없으면 현재 도구)에 맞는 섹션만 표시 (텍스트 / 형광펜 / 도형)
  * 색상 스와치·슬라이더·토글·세그먼트, 레이어 행의 눈(표시/숨김)·⋯ 메뉴, 단축키 도움말 팝오버
  * 도구 단축키 V(선택) H(화면 이동) T(텍스트) M(형광펜) S(도형)
@@ -50,6 +51,7 @@ except ImportError:  # 구버전 호환
     import fitz
 
 import jp_ui as ui      # v2.0 화면 부품 (색·글꼴·아이콘·위젯)
+import jp_manual        # 사용 설명서 창 (도움말 → 사용 설명서, F1)
 
 APP_TITLE = "JP-PDF EDITOR"
 APP_VERSION = "2.0.0"
@@ -92,7 +94,8 @@ HELP_LINES = [("텍스트 넣기", "클릭 후 바로 입력"),
               ("형광펜 · 도형", "M · S"),
               ("이전 · 다음 페이지", "PgUp · PgDn"),
               ("열기 · 저장", "Ctrl+O · Ctrl+S"),
-              ("실행 취소 · 복제", "Ctrl+Z · Ctrl+D")]
+              ("실행 취소 · 복제", "Ctrl+Z · Ctrl+D"),
+              ("사용 설명서", "F1")]
 
 
 class ImeGuard:
@@ -1042,6 +1045,7 @@ class PDFEditor(tk.Tk):
         self.ime = ImeGuard(self)
         self.bind("<FocusIn>", lambda e: self.ime.sync(), add="+")
         self.after(300, self._init_layout)
+        jp_manual.prewarm(self)                 # 시작 0.5초 뒤부터 설명서 아이콘을 조금씩 미리 그려 F1을 빠르게
         if initial and os.path.isfile(initial):
             self.after(200, lambda: self.open_path(initial))
 
@@ -1107,8 +1111,24 @@ class PDFEditor(tk.Tk):
         if key == "도구":
             return [("PDF 병합 (여러 파일 → 1개)…", "merge", "", lambda: MergeDialog(self)),
                     ("분할 / 추출…", "split", "", self.split_dialog, not d)]
-        return [("단축키 도움말", "help", "", lambda: self.show_help()),
+        return [("사용 설명서", "book", "F1", self.show_manual),
+                ("단축키 도움말", "help", "", lambda: self.show_help()),
+                None,
                 ("정보", "file", "", self.show_about)]
+
+    def show_manual(self, section=None):
+        """사용 설명서 창 (도움말 메뉴 · F1 · 빈 화면 링크). 이미 열려 있으면 앞으로"""
+        if ui.Flyout.current is not None:       # 열린 메뉴는 먼저 닫는다 (닫으며 메인 창이 앞으로 오지 않게)
+            ui.Flyout.current.close(restore_focus=False)
+        try:
+            g = self.grab_current()
+        except (KeyError, tk.TclError):
+            g = None
+        if g is not None:                       # 대화상자가 입력을 잡고 있으면 설명서를 써도 조작할 수 없다
+            self.set_status("대화상자를 닫은 뒤 F1(또는 도움말 → 사용 설명서)로 여세요")
+            self.bell()
+            return None
+        return jp_manual.open_manual(self, section, APP_VERSION)
 
     def show_about(self):
         messagebox.showinfo(
@@ -1548,6 +1568,18 @@ class PDFEditor(tk.Tk):
         c.create_text(x, y + P(26), text="열기 Ctrl+O  ·  파일 메뉴에서 새 PDF(빈 A4)도 만들 수 있습니다",
                       font=ui.font(13), fill=ui.TEXT2, tags="empty")
         c.create_window(x, y + P(72), window=self.empty_btn, tags="empty")
+        # 처음 쓰는 사람을 위한 사용 설명서 링크
+        link = c.create_text(x, y + P(118), text="처음이신가요?  사용 설명서 보기 (F1)", font=ui.font(13),
+                             fill=ui.ACCENT, tags=("empty", "empty_link"))
+        def hover(on):
+            if on:
+                self._empty_cursor = c.cget("cursor")
+                c.configure(cursor="hand2")
+            else:
+                c.configure(cursor=getattr(self, "_empty_cursor", "arrow"))
+        c.tag_bind(link, "<Enter>", lambda e: hover(True))
+        c.tag_bind(link, "<Leave>", lambda e: hover(False))
+        c.tag_bind(link, "<ButtonRelease-1>", lambda e: self.show_manual())
 
     # ---- 오른쪽 열: 속성 카드 + 레이어 카드
     def _layer_fixed_h(self):
@@ -1877,6 +1909,10 @@ class PDFEditor(tk.Tk):
         self.layer_tree.pack(fill="x")
         self.layer_tree.bind("<<TreeviewSelect>>", self.on_layer_select)
         self.layer_tree.bind("<Delete>", lambda e: self.delete_obj())
+        # 레이어 행을 클릭해 선택한 뒤에도 복사·복제·선택 해제 키가 먹게 (방향키는 행 이동)
+        self.layer_tree.bind("<Control-c>", lambda e: (self.copy_obj(), "break")[1])
+        self.layer_tree.bind("<Control-d>", lambda e: (self.duplicate_obj(), "break")[1])
+        self.layer_tree.bind("<Escape>", lambda e: self.select_obj(None))
         self.layer_tree.on_eye = lambda iid: self.toggle_visible()
         self.layer_tree.on_more = self._layer_row_menu
         self.layer_tree.on_double = self._layer_double
@@ -1992,6 +2028,7 @@ class PDFEditor(tk.Tk):
             self.font_var.set(default_spec().label)
 
     def _bind_keys(self):
+        self.bind_all("<F1>", lambda e: (self.show_manual(), "break")[1])
         self.bind_all("<Control-o>", lambda e: self.open_dialog())
         self.bind_all("<Control-s>", lambda e: self.save())
         self.bind_all("<Control-z>", self._key_undo)
@@ -3765,6 +3802,16 @@ def selftest(logpath):
         missing = [k for k in names if not hasattr(app, k)]
         chk("v2.0 화면 구성", not missing and set(app.swatches) == set(app.colors),
             "없음: %s" % ", ".join(missing) if missing else "부품 %d개" % len(names))
+        # 사용 설명서: 모든 장이 만들어지고 쓴 아이콘이 다 있는지
+        no_icon = jp_manual.missing_icons()
+        man = jp_manual.ManualWindow(app, APP_VERSION)
+        n_marks = sum(1 for _sid, mk in man.marks if mk in man.text.mark_names())
+        man.q.set("PDF로 저장")
+        man.run_query()
+        chk("사용 설명서", not no_icon and n_marks == len(jp_manual.MANUAL) and len(man.hits) > 0,
+            "아이콘 없음: %s" % ", ".join(no_icon) if no_icon else
+            "%d장, '%s' %d건" % (n_marks, man.q.get(), len(man.hits)))
+        man.close()
         app.destroy()
         lay = json.dumps([o.to_dict() for o in objs], ensure_ascii=False)
         back = [Obj.from_dict(d) for d in json.loads(lay)]
