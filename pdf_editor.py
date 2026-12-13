@@ -36,6 +36,8 @@ JP-PDF EDITOR  v2.0  -  설치 없이 쓰는 오프라인 PDF 편집기 (레이�
 exe화:  build_exe.bat 실행  (dist 폴더에 "JP-PDF EDITOR.exe" 생성 - 설치 없이 실행되는 단일 파일)
 """
 import os
+import re
+import time
 import sys
 import math
 import json
@@ -52,6 +54,7 @@ except ImportError:  # 구버전 호환
 
 import jp_ui as ui      # v2.0 화면 부품 (색·글꼴·아이콘·위젯)
 import jp_manual        # 사용 설명서 창 (도움말 → 사용 설명서, F1)
+import jp_drop          # 탐색기에서 파일 끌어다 놓기 (Windows OLE)
 
 APP_TITLE = "JP-PDF EDITOR"
 APP_VERSION = "2.0.0"
@@ -295,6 +298,20 @@ def parse_ranges(text, n):
     if not out:
         raise ValueError("범위를 입력하세요.")
     return out
+
+
+def _natural_key(path):
+    """파일 이름 순서 (숫자는 크기대로: 2.pdf < 10.pdf)"""
+    name = os.path.basename(path).lower()
+    return [int(t) if t.isdigit() else t for t in re.split(r"(\d+)", name)]
+
+
+def drop_targets(files):
+    """끌어온 파일 -> (열 수 있는 파일, 페이지로 넣을 PDF) - 각각 파일 이름 순.
+    끌어오는 중(OLE 콜백 안)에도 불리므로 Tk를 쓰지 않는다"""
+    ok = sorted((f for f in files
+                 if os.path.splitext(f)[1].lower() in (".pdf", PROJ_EXT) and os.path.isfile(f)), key=_natural_key)
+    return ok, [f for f in ok if f.lower().endswith(".pdf")]
 
 
 def group_contiguous(indices):
@@ -1046,6 +1063,20 @@ class PDFEditor(tk.Tk):
         self.bind("<FocusIn>", lambda e: self.ime.sync(), add="+")
         self.after(300, self._init_layout)
         jp_manual.prewarm(self)                 # 시작 0.5초 뒤부터 설명서 아이콘을 조금씩 미리 그려 F1을 빠르게
+        # 탐색기에서 PDF 끌어다 놓기: 빈 화면 = 열기, 페이지 목록 = 그 자리에 추가, 페이지 화면 = 열기/추가
+        self.dropst = jp_drop.DropState(lambda files: bool(drop_targets(files)[0]), guard=jp_drop.native_modal)
+        self.drop_mode = jp_drop.register(self, self.dropst)
+        self._drop_ui = None                    # 지금 보이는 놓기 표시 (영역 정보)
+        self._drop_seen = -1
+        self._drop_hidden = []                  # 놓기 표시 동안 숨긴 캔버스 위젯 항목
+        self._drop_scroll_t = 0.0
+        self._drop_busy = False
+        self._drop_cv_key = None
+        self._drop_tcache = None                # 끄는 동안 받을 파일 판정 보관 (_drop_files)
+        self._drop_edge_since = None            # 목록 끝에 머물기 시작한 때 (자동 스크롤 가속)
+        self._drop_show_t = 0.0                 # 마지막으로 놓기 안내를 갱신한 때
+        self.inserted_files = 0                 # 마지막 insert_pdf_files 가 실제로 넣은 파일 수
+        self.after(300, self._drop_tick)
         if initial and os.path.isfile(initial):
             self.after(200, lambda: self.open_path(initial))
 
@@ -1494,6 +1525,7 @@ class PDFEditor(tk.Tk):
     def _build_pages(self, card):
         """페이지 카드: 머리글(제목·개수·+·⋯) / 썸네일 목록 / 힌트 + 동작 줄(회전·위로·아래로·삭제)"""
         P = ui.px
+        self.page_card = card                   # 끌어다 놓기: 이 카드 위에 놓으면 그 자리에 페이지 추가
         i = card.inset
         head = tk.Frame(card, bg=ui.PANEL, height=P(48) - i)
         head.pack(fill="x")
@@ -1562,14 +1594,16 @@ class PDFEditor(tk.Tk):
             return
         P = ui.px
         c.configure(scrollregion=(0, 0, cw, ch))
-        x, y = cw / 2.0, ch / 2.0 - P(30)
+        x, y = cw / 2.0, ch / 2.0 - P(40)
         c.create_image(x, y - P(44), image=ui.icon("file-pdf-insert", ui.MUTED, 44), tags="empty")
         c.create_text(x, y, text="PDF를 열어 편집을 시작하세요", font=ui.font(16, True), fill=ui.TEXT, tags="empty")
-        c.create_text(x, y + P(26), text="열기 Ctrl+O  ·  파일 메뉴에서 새 PDF(빈 A4)도 만들 수 있습니다",
+        c.create_text(x, y + P(26), text="PDF 파일을 이 창에 끌어다 놓거나, 열기(Ctrl+O)를 누르세요",
                       font=ui.font(13), fill=ui.TEXT2, tags="empty")
-        c.create_window(x, y + P(72), window=self.empty_btn, tags="empty")
+        c.create_text(x, y + P(46), text="빈 문서는 파일 메뉴의 새 PDF (빈 A4)",
+                      font=ui.font(12), fill=ui.MUTED, tags="empty")
+        c.create_window(x, y + P(92), window=self.empty_btn, tags="empty")
         # 처음 쓰는 사람을 위한 사용 설명서 링크
-        link = c.create_text(x, y + P(118), text="처음이신가요?  사용 설명서 보기 (F1)", font=ui.font(13),
+        link = c.create_text(x, y + P(138), text="처음이신가요?  사용 설명서 보기 (F1)", font=ui.font(13),
                              fill=ui.ACCENT, tags=("empty", "empty_link"))
         def hover(on):
             if on:
@@ -2442,6 +2476,7 @@ class PDFEditor(tk.Tk):
             self._syncing = False
             self.cur = select[-1]
         self.page_total.config(text="/ %d" % n)
+        self._update_file_info()                # 상태 바 'N페이지'도 (페이지 추가·삭제 뒤)
         self.render()
         self.refresh_layer_list()
         self.after(10, lambda: self._fill_thumbs(0, job))
@@ -3628,7 +3663,17 @@ class PDFEditor(tk.Tk):
             return
         sel = self.selected_pages()
         at = len(self.doc) if where == "end" else (max(sel) if sel else self.cur) + 1
+        self.insert_pdf_files(files, at, ask_range=len(files) == 1)
+
+    def insert_pdf_files(self, files, at, ask_range=False, select=None):
+        """PDF 파일들의 페이지를 at 위치(0~페이지 수)에 차례로 넣는다 - 실행 취소 한 번으로 되돌림.
+        ask_range: 여러 쪽짜리면 가져올 범위를 묻는다. select: 넣은 뒤 고를 페이지 (기본 = 넣은 페이지).
+        넣은 페이지 수를 돌려준다 (실제로 넣은 파일 수는 self.inserted_files)"""
+        self.finish_inline_edit()
+        self.inserted_files = 0
+        at = max(0, min(int(at), len(self.doc)))
         first = at
+        nfiles = 0
         was_modified = self.modified
         self.push_undo(structural=True)
         try:
@@ -3636,7 +3681,7 @@ class PDFEditor(tk.Tk):
                 src = self.open_pdf_file(f)
                 if src is None:
                     continue
-                if len(files) == 1 and len(src) > 1:
+                if ask_range and len(src) > 1:
                     txt = ui.ask_string(self, APP_TITLE, "가져올 페이지 범위 (예: 1-3,5)\n비워두면 전체 %d쪽"
                                         % len(src), heading="가져올 페이지")
                     if txt and txt.strip():
@@ -3645,18 +3690,320 @@ class PDFEditor(tk.Tk):
                 self.doc.insert_pdf(src, start_at=at)
                 self.layers[at:at] = [[] for _ in range(len(src))]
                 at += len(src)
+                nfiles += 1
                 src.close()
         except Exception as e:
             self.undo(quiet=True)
             messagebox.showerror(APP_TITLE, "삽입 실패:\n%s" % e)
-            return
+            return 0
         if at == first:                         # 하나도 못 넣음: 실행 취소 기록·수정 표시를 되돌린다
             self.undo_stack.pop()
             self.modified = was_modified
             self.update_title()                 # 상단 바 실행 취소 아이콘 상태도 다시
-            return
-        self.refresh_thumbs(select=list(range(first, at)))
+            return 0
+        self.inserted_files = nfiles
+        self.refresh_thumbs(select=select if select is not None else list(range(first, at)))
         self.set_status("%d페이지 삽입됨" % (at - first))
+        return at - first
+
+    # ---------------------------------------------------------- 파일 끌어다 놓기
+    # 빈 화면에 놓기 = 열기 / 페이지 목록에 놓기 = 파란 선 자리에 페이지 추가 /
+    # 페이지 화면 왼쪽 절반 = 열기, 오른쪽 절반 = 선택한 페이지 뒤에 추가. 작업 파일(.pdfedit)은 열기만.
+    def _drop_blocked(self):
+        """대화상자가 떠 있거나(Tk grab 창 · 윈도 기본 대화상자) 놓은 파일을 처리하는 중이면 놓기 금지"""
+        if getattr(self, "_drop_busy", False) or jp_drop.native_modal():
+            return True
+        try:
+            return self.grab_current() is not None
+        except (KeyError, tk.TclError):
+            return False
+
+    def _drop_tick(self):
+        """끌어다 놓기 상태를 화면에 반영한다. OLE 콜백 안에서는 Tk를 부를 수 없어(jp_drop 설명)
+        여기서 짧은 간격으로 살핀다: 끄는 중 30ms, 평소 120ms"""
+        st = self.dropst
+        try:
+            st.blocked = self._drop_blocked()
+            st.regions = self._drop_regions()
+            why = st.take_rejected()            # WM_DROPFILES 로 놓았지만 받지 않음 (커서로 알릴 수 없었던 경우)
+            if why:
+                self.set_status({"type": "PDF(.pdf)나 작업 파일(.pdfedit)만 놓을 수 있습니다",
+                                 "place": "여기에는 놓을 수 없습니다 · 페이지 목록이나 페이지 화면에 놓으세요"}.get(
+                                     why, "대화상자를 닫은 뒤 다시 놓으세요"))
+            d = st.take_drop()
+            if d is not None and st.blocked:        # 놓은 직후 대화상자가 떴으면 처리하지 않는다
+                self._drop_clear()
+            elif d is not None:
+                self._drop_clear()
+                st.blocked = self._drop_busy = True             # 처리(대화상자 포함)가 끝날 때까지 새 놓기 금지
+                self.after(1, lambda: self._drop_run(*d))
+            elif st.active and st.pos is not None:
+                scrolled = self._drop_ui is not None and self._drop_ui[0] == "pages" and self._drop_autoscroll()
+                now = time.time()
+                # 위치가 그대로여도 0.5초마다 다시 살핀다 (그 사이 파일이 지워졌는지 등)
+                if st.seq != self._drop_seen or scrolled or now - self._drop_show_t > 0.5:
+                    self._drop_seen = st.seq
+                    self._drop_show_t = now
+                    self._drop_show(st.files, st.pos[0], st.pos[1])
+            elif self._drop_ui is not None:
+                self._drop_clear()
+        finally:
+            try:
+                self.after(30 if (st.active or self._drop_ui is not None) else 120, self._drop_tick)
+            except tk.TclError:                 # 창이 닫히는 중
+                pass
+
+    def _drop_regions(self):
+        """놓을 수 있는 화면 사각형 (DropState.regions) - 문서가 없으면 창 어디든(None),
+        있으면 페이지 목록 · 페이지 화면 위만. 콜백이 Tk 없이 위치만으로 바로 판단하게 미리 적어 둔다"""
+        if self.doc is None:
+            return None
+        out = []
+        for w in (self.page_card, self.canvas):
+            try:
+                if w.winfo_ismapped():
+                    x0, y0 = w.winfo_rootx(), w.winfo_rooty()
+                    out.append((x0, y0, x0 + w.winfo_width(), y0 + w.winfo_height()))
+            except (KeyError, tk.TclError):
+                pass
+        return out
+
+    def _drop_files(self, files):
+        """drop_targets(files) - 끄는 동안 위치가 바뀔 때마다 파일을 다시 살피지 않게 0.5초 보관
+        (그 사이 파일이 지워지면 0.5초 안에 알아챈다)"""
+        key, now = tuple(files), time.time()
+        c = self._drop_tcache
+        if c is None or c[0] != key or now - c[1] > 0.5:
+            c = self._drop_tcache = (key, now, drop_targets(files))
+        return c[2]
+
+    @staticmethod
+    def _over_widget(w, x, y):
+        """화면 좌표 (x, y)가 위젯 w의 화면 사각형 안인지 (위에 다른 창이 덮여 있어도 자리로만 판정)"""
+        try:
+            if not w.winfo_ismapped():
+                return False
+            x0, y0 = w.winfo_rootx(), w.winfo_rooty()
+            return x0 <= x < x0 + w.winfo_width() and y0 <= y < y0 + w.winfo_height()
+        except (KeyError, tk.TclError):
+            return False
+
+    def _drop_zone(self, files, x, y):
+        """화면 좌표 (x, y)에 놓으면 할 일 -> (종류, 넣을 위치, 목록 안 y)
+        종류: open 열기 / add 선택 뒤에 추가 / pages 목록 자리에 추가 / none 놓을 수 없는 곳 / gone 파일이 없어짐.
+        문서가 있으면 페이지 목록·페이지 화면 위에서만 받는다 (도구 레일 등에서 실수로 문서가 바뀌지 않게)"""
+        opens, pdfs = self._drop_files(files)
+        if not opens:
+            return ("gone", None, None)
+        if self.doc is None:
+            return ("open", None, None)
+        if self._over_widget(self.page_card, x, y):
+            if not pdfs:
+                return ("open", None, None)
+            ty = y - self.tree.winfo_rooty()
+            return ("pages", self.tree.drop_index(ty), ty)
+        if not self._over_widget(self.canvas, x, y):
+            return ("none", None, None)
+        if not pdfs or x < self.canvas.winfo_rootx() + self.canvas.winfo_width() // 2:
+            return ("open", None, None)
+        sel = self.selected_pages()
+        return ("add", (max(sel) if sel else self.cur) + 1, None)
+
+    def _drop_autoscroll(self):
+        """페이지 목록 위·아래 끝 가까이에 머무르면 목록을 스크롤 (끝에 깊이 · 오래 머무를수록 빨리)"""
+        st = self.dropst
+        now = time.time()
+        if st.pos is None or now - self._drop_scroll_t < 0.06:
+            return False
+        if self._drop_edge_since is None:
+            self._drop_edge_since = now
+        dwell = now - self._drop_edge_since
+        boost = 0 if dwell < 0.8 else 2 if dwell < 2.0 else 5
+        moved = self.tree.drop_scroll(st.pos[1] - self.tree.winfo_rooty(), boost)
+        if moved is None:                       # 끝 가까이가 아님 -> 머문 시간 처음부터
+            self._drop_edge_since = None
+        if moved:
+            self._drop_scroll_t = now
+            return True
+        return False
+
+    def _drop_status(self, msg):
+        """끄는 동안의 안내 (5초 뒤 지우기 없이 계속)"""
+        if self._status_job is not None:
+            try:
+                self.after_cancel(self._status_job)
+            except (tk.TclError, ValueError):
+                pass
+            self._status_job = None
+        self.status.config(text=msg)
+
+    @staticmethod
+    def _drop_more(opens):
+        """열 첫 파일 뒤에 이어 붙일 PDF 수 (작업 파일은 붙이지 않음)"""
+        return sum(1 for f in opens[1:] if f.lower().endswith(".pdf"))
+
+    def _drop_show(self, files, x, y):
+        st = self.dropst
+        zone = self._drop_zone(files, x, y)
+        opens, pdfs = self._drop_files(files)
+        kind, at = zone[0], zone[1]
+        st.target_ok = kind != "gone"           # 파일이 없어졌으면 OLE 커서도 '금지'로 (놓을 수 없는 자리는 regions)
+        if kind == "pages":
+            self.tree.show_drop(at)
+        else:
+            self.tree.clear_drop()
+            self._drop_edge_since = None
+        self._drop_ui = zone
+        if kind == "gone":                      # 끄는 사이 파일이 지워지거나 옮겨짐
+            self._drop_clear_canvas()
+            self._drop_status("끌어온 파일을 찾을 수 없습니다")
+            return
+        single = self.doc is None or not pdfs
+        c = self.canvas
+        key = (single, kind if kind != "pages" else None, c.winfo_width(), c.winfo_height(),
+               c.canvasx(0), c.canvasy(0), tuple(opens), self.cur)
+        if key != self._drop_cv_key:
+            self._drop_cv_key = key
+            self._drop_draw(single, kind, opens, pdfs)
+        name = os.path.basename(opens[0])
+        more = self._drop_more(opens)
+        tail = " · 나머지 %d개는 뒤에 이어 붙입니다" % more if more else ""
+        nf = " (파일 %d개)" % len(pdfs) if len(pdfs) > 1 else ""
+        skip = len(opens) - len(pdfs)           # 페이지로 넣을 때 빠지는 작업 파일
+        if skip:
+            nf += " · 작업 파일 %d개 제외" % skip
+        if kind == "open":
+            msg = ("놓으면 엽니다: %s%s" if self.doc is None else "놓으면 지금 문서를 닫고 엽니다: %s%s") % (name, tail)
+        elif kind == "add":
+            msg = "놓으면 %d페이지 뒤에 넣습니다%s" % (at, nf)     # 원하는 자리 안내는 화면 칸에 (좁은 창에서 잘리지 않게)
+        elif kind == "pages":
+            n = len(self.doc)
+            where = ("맨 앞에" if at == 0 else "맨 뒤에" if at >= n else "%d페이지와 %d페이지 사이에" % (at, at + 1))
+            msg = "놓으면 %s 넣습니다%s" % (where, nf)
+        else:
+            msg = "여기에는 놓을 수 없습니다 · 페이지 목록이나 페이지 화면에 놓으세요"
+        self._drop_status(msg)
+
+    def _drop_draw(self, single, kind, opens, pdfs):
+        """페이지 화면 위 놓기 안내: 한 칸(열기) 또는 두 칸(왼쪽 열기 / 오른쪽 페이지 추가)"""
+        c = self.canvas
+        T = "dropui"
+        c.delete(T)
+        if not self._drop_hidden:               # 캔버스 위 위젯(빈 화면 버튼·입력 상자)은 그림보다 위에 떠서 숨긴다
+            self._drop_hidden = [i for i in c.find_all()
+                                 if c.type(i) == "window" and c.itemcget(i, "state") != "hidden"]
+            for i in self._drop_hidden:
+                c.itemconfigure(i, state="hidden")
+        P = ui.px
+        x0, y0 = c.canvasx(0), c.canvasy(0)
+        W, H = c.winfo_width(), c.winfo_height()
+        c.create_rectangle(x0, y0, x0 + W, y0 + H, fill=ui.CANVAS, outline="", tags=T)
+        name = os.path.basename(opens[0])
+        more = self._drop_more(opens)
+        tail = "\n외 %d개는 뒤에 이어 붙입니다" % more if more else ""
+        if single:
+            sub = name + tail
+            if self.doc is not None:
+                sub = "지금 문서를 닫고 엽니다\n" + sub
+            zones = [((x0, y0, x0 + W, y0 + H), "open", "놓으면 열립니다", sub, kind == "open")]
+        else:
+            sel = self.selected_pages()
+            after = (max(sel) if sel else self.cur) + 1
+            nf = "\n파일 %d개" % len(pdfs) if len(pdfs) > 1 else ""
+            if len(opens) > len(pdfs):
+                nf += "\n작업 파일 %d개 제외" % (len(opens) - len(pdfs))
+            zones = [((x0, y0, x0 + W / 2.0, y0 + H), "open", "열기",
+                      "지금 문서를 닫고 엽니다\n" + name + tail, kind == "open"),
+                     ((x0 + W / 2.0, y0, x0 + W, y0 + H), "file-pdf-insert", "페이지 추가",
+                      "%d페이지 뒤에 넣습니다%s\n원하는 자리는 왼쪽 페이지 목록에" % (after, nf), kind == "add")]
+        m = P(12)
+        for (a, b, a2, b2), icon, title, sub, on in zones:
+            c.create_rectangle(a + m, b + m, a2 - m, b2 - m, fill=ui.TINT if on else ui.CANVAS,
+                               outline=ui.ACCENT if on else ui.STRONG, width=max(2, P(2)), dash=(8, 6), tags=T)
+            mx, my = (a + a2) / 2.0, (b + b2) / 2.0 - P(20)
+            c.create_image(mx, my - P(46), image=ui.icon(icon, ui.ACCENT if on else ui.MUTED, 40), tags=T)
+            c.create_text(mx, my, text=title, font=ui.font(18, True), fill=ui.ACCENT if on else ui.TEXT2, tags=T)
+            c.create_text(mx, my + P(24), text=sub, font=ui.font(13), fill=ui.TEXT2 if on else ui.MUTED,
+                          width=max(P(120), int(a2 - a) - P(64)), justify="center", anchor="n", tags=T)
+        c.tag_raise(T)
+
+    def _drop_clear_canvas(self):
+        """페이지 화면 위 놓기 안내만 지우고 숨겼던 위젯을 되돌린다"""
+        c = self.canvas
+        c.delete("dropui")
+        for i in self._drop_hidden:
+            try:
+                c.itemconfigure(i, state="normal")
+            except tk.TclError:
+                pass
+        self._drop_hidden = []
+        self._drop_cv_key = None
+
+    def _drop_clear(self):
+        self._drop_clear_canvas()
+        self.tree.clear_drop()
+        self._drop_seen = -1
+        self._drop_edge_since = None
+        self._drop_tcache = None
+        if self._drop_ui is not None:
+            self._drop_ui = None
+            self._clear_status()
+
+    def _drop_run(self, files, x, y):
+        """놓은 파일 처리: 놓은 자리에 따라 열기 / 그 자리에 페이지 추가"""
+        try:
+            self._drop_tcache = None            # 놓는 순간의 파일 상태로 다시 판단
+            zone = self._drop_zone(files, x, y)
+            if zone[0] == "gone":
+                self.set_status("놓은 파일을 찾을 수 없습니다")
+                return
+            if zone[0] == "none":               # (WM_DROPFILES 는 끄는 동안 막을 수 없어 여기서 거른다)
+                self.set_status("여기에는 놓을 수 없습니다 · 페이지 목록이나 페이지 화면에 놓으세요")
+                return
+            opens, pdfs = self._drop_files(files)
+            try:                                # 탐색기에서 놓았으므로 이 창을 앞으로 (대화상자가 뒤에 숨지 않게)
+                self.lift()
+                self.focus_force()
+            except tk.TclError:
+                pass
+            if zone[0] == "open":
+                self.drop_open(opens)
+            else:
+                self.drop_insert(pdfs, zone[1], skipped=len(opens) - len(pdfs))
+        finally:
+            self._drop_tcache = None
+            self._drop_busy = False
+
+    def drop_open(self, files):
+        """끌어다 놓은 파일 열기: 이름 순으로 처음 열리는 파일을 열고, 그 뒤 PDF는 이어 붙인다"""
+        if not files or not self.confirm_discard():
+            return
+        for k, f in enumerate(files):           # 깨진 파일이면 다음 파일로
+            self.open_path(f, checked=True)
+            if self.doc is not None and self.path == f:
+                break
+        else:
+            return
+        rest = [g for g in files[k + 1:] if g.lower().endswith(".pdf")]
+        if not rest:
+            return
+        n = self.insert_pdf_files(rest, len(self.doc), select=[0])
+        if n:
+            self.set_status("문서를 열고 파일 %d개(%d페이지)를 뒤에 이어 붙였습니다" % (self.inserted_files, n))
+
+    def drop_insert(self, pdfs, at, skipped=0):
+        """끌어다 놓은 PDF의 모든 페이지를 at 자리에 넣는다 (범위는 묻지 않음 - Ctrl+Z로 한 번에 되돌림).
+        skipped: 함께 놓았지만 페이지로 넣을 수 없어 뺀 작업 파일 수 (안내만)"""
+        if not pdfs or not self.need_doc():
+            return
+        n_before = len(self.doc)
+        at = max(0, min(int(at), n_before))
+        n = self.insert_pdf_files(pdfs, at)
+        if n:
+            where = "맨 앞에" if at == 0 else ("맨 뒤에" if at == n_before else "%d페이지 뒤에" % at)
+            k = self.inserted_files
+            self.set_status("%s %d페이지를 넣었습니다%s%s" % (where, n, " (파일 %d개)" % k if k > 1 else "",
+                                                          " · 작업 파일 %d개 제외" % skipped if skipped else ""))
 
     # ---------------------------------------------------------- 분할 / 추출
     def save_pages(self, indices, path):
@@ -3812,6 +4159,16 @@ def selftest(logpath):
             "아이콘 없음: %s" % ", ".join(no_icon) if no_icon else
             "%d장, '%s' %d건" % (n_marks, man.q.get(), len(man.hits)))
         man.close()
+        # 끌어다 놓기: 창에 등록됐는지 + 받을 파일 고르기(이름 순, 2 < 10)
+        p2, p10 = os.path.join(tmp, "d2.pdf"), os.path.join(tmp, "d10.pdf")
+        for p in (p2, p10):
+            dd = fitz.open()
+            dd.new_page()
+            dd.save(p)
+            dd.close()
+        _opens, pdfs = drop_targets([p10, os.path.join(tmp, "x.txt"), p2])
+        chk("끌어다 놓기", (app.drop_mode in ("ole", "dropfiles") or sys.platform != "win32") and pdfs == [p2, p10],
+            "등록 %s, 파일 %d개" % (app.drop_mode, len(pdfs)))
         app.destroy()
         lay = json.dumps([o.to_dict() for o in objs], ensure_ascii=False)
         back = [Obj.from_dict(d) for d in json.loads(lay)]
