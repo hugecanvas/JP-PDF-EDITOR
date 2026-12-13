@@ -2401,6 +2401,59 @@ class ThumbList(tk.Canvas):
             self.yview_scroll(-n * 3, "units")
         return "break"
 
+    # ---- 파일 끌어다 놓기: 끼워 넣을 자리 표시
+    def drop_index(self, y):
+        """위젯 y(목록 밖이면 위·아래 끝으로) -> 끼워 넣을 위치 0~n.
+        썸네일의 위쪽 절반이면 그 앞, 아래쪽 절반이면 그 뒤"""
+        if self._job is not None:
+            self._layout()
+        y = self.canvasy(min(max(0, y), max(0, self.winfo_height() - 1)))
+        for k, iid in enumerate(self._order):
+            c = self._d[iid].get("card")
+            if c and y < c[1] + c[3] / 2.0:
+                return k
+        return len(self._order)
+
+    def show_drop(self, index):
+        """index 자리(그 썸네일 바로 위, 끝이면 마지막 아래)에 강조색 가로선"""
+        tk.Canvas.delete(self, "dropmark")
+        n = len(self._order)
+        if not n:
+            return
+        if index < n:
+            y = self._d[self._order[index]]["slot"][0] - (self.SLOT_GAP / 2.0 if index else self.TOP / 2.0)
+        else:
+            y = self._d[self._order[-1]]["slot"][1] - self.SLOT_GAP / 2.0
+        W = self.winfo_width()
+        x0, x1 = px(12), W - px(16)
+        r = max(3, px(4))
+        top = self.canvasy(0)                   # 반쯤 가려진 썸네일의 앞 자리도 보이게 화면 안으로
+        y = min(max(y, top + r + 1), top + self.winfo_height() - r - 1)
+        self.create_line(x0, y, x1, y, fill=ACCENT, width=max(2, px(3)), capstyle="round", tags="dropmark")
+        for x in (x0, x1):
+            self.create_oval(x - r, y - r, x + r, y + r, fill=ACCENT, outline=PANEL, tags="dropmark")
+        self.tag_raise("dropmark")
+
+    def clear_drop(self):
+        tk.Canvas.delete(self, "dropmark")
+
+    def drop_scroll(self, y, boost=0):
+        """끌어다 놓는 중 목록 위·아래 끝 가까이(y = 위젯 y)면 스크롤.
+        끝에 깊이 들어갈수록(1~3칸), 오래 머무를수록(boost 칸 더) 빨라진다.
+        끝 가까이가 아니면 None, 끝이지만 더 못 움직이면 False, 움직였으면 True"""
+        edge = px(36)
+        h = self.winfo_height()
+        if y < edge:
+            d, depth = -1, (edge - y) / float(edge)
+        elif y > h - edge:
+            d, depth = 1, (y - (h - edge)) / float(edge)
+        else:
+            return None
+        n = 1 + int(min(1.0, depth) * 2) + max(0, int(boost))
+        top0 = self.canvasy(0)
+        self.yview_scroll(d * n, "units")
+        return self.canvasy(0) != top0
+
     def click_item(self, iid, how="one"):
         """(점검용) 사용자가 클릭한 것처럼 선택"""
         if self._job is not None:

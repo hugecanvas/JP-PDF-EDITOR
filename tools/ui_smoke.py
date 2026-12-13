@@ -984,7 +984,8 @@ def _():
         pump(2)
         check("글꼴 고른 뒤 초점 = 입력창", app.focus_get() is w and app._ed is not None, str(app.focus_get()))
         if real_keys("ab"):
-            check("글꼴 고른 뒤 실제 타이핑이 입력창에", app._ed is not None and app._ed["w"].get("1.0", "end-1c") == "ab",
+            check("글꼴 고른 뒤 실제 타이핑이 입력창에", app._ed is not None   # Caps Lock 상태와 무관하게
+                  and app._ed["w"].get("1.0", "end-1c").lower() == "ab",
                   repr(app._ed["w"].get("1.0", "end-1c") if app._ed else None))
         else:
             print("SKIP 실제 타이핑 (앞 창이 아님)")
@@ -1452,6 +1453,242 @@ def _():
     # 레이어 목록에 포커스가 있어도 복사·복제·선택 해제 키
     check("레이어 목록 Ctrl+C · Ctrl+D · Esc 연결", all(app.layer_tree.bind(s) for s in
                                                     ("<Control-c>", "<Control-d>", "<Escape>")))
+
+
+@step("파일 끌어다 놓기 (페이지 목록 · 페이지 화면 왼쪽/오른쪽)")
+def _():
+    # 실제 OLE 끌기는 탐색기가 있어야 하므로, OLE 콜백이 하는 일(DropState 갱신)을 그대로 흉내 낸다
+    st = app.dropst
+    check("끌어다 놓기 등록 (OLE)", app.drop_mode == "ole", str(app.drop_mode))
+    txt = os.path.join(TMP, "memo.txt")
+    with open(txt, "w") as f:
+        f.write("x")
+    d10, d2 = os.path.join(TMP, "drop10.pdf"), os.path.join(TMP, "drop2.pdf")
+    make_pdf(d10, 2, "Drop10")
+    make_pdf(d2, 1, "Drop2")
+    check("받을 파일 고르기 · 이름 순(2 < 10)", pe.drop_targets([txt, d10, d2]) == ([d2, d10], [d2, d10]))
+    check("txt만 끌어오면 놓을 수 없음", not st.on_enter([txt], 0, 0))
+    st.on_leave()
+    wait(200)
+    app.modified = False
+    app.open_path(SAMPLE, checked=True)
+    pump(3)
+    n0 = len(app.doc)
+    t = app.tree
+    t.see("1")
+    wait(200)
+    card = t._d["1"]["card"]
+    tx = t.winfo_rootx() + t.winfo_width() // 2
+    ty = t.winfo_rooty() + int(card[1] + card[3] * 0.75 - t.canvasy(0))
+    st.on_enter([d10], tx, ty)
+    wait(250)
+    check("목록 위 -> 자리 선 + 상태 바 안내", app._drop_ui is not None and app._drop_ui[:2] == ("pages", 2)
+          and bool(t.find_withtag("dropmark")) and "사이에" in app.status.cget("text"),
+          "%s / %s" % (app._drop_ui, app.status.cget("text")))
+    st.on_over(tx, t.winfo_rooty() + int(card[1] + card[3] * 0.25 - t.canvasy(0)))
+    wait(200)
+    check("썸네일 위쪽 절반 -> 그 앞 자리", app._drop_ui is not None and app._drop_ui[:2] == ("pages", 1))
+    u0 = len(app.undo_stack)
+    st.on_over(tx, ty)
+    st.on_drop(tx, ty)
+    wait(600)
+    check("목록에 놓기 -> 그 자리에 모든 페이지 (실행 취소 1번)", len(app.doc) == n0 + 2
+          and "Drop10 page 1" in app.doc[2].get_text() and len(app.undo_stack) == u0 + 1
+          and app.selected_pages() == [2, 3], "%d쪽, 선택 %s, %s" % (len(app.doc), app.selected_pages(),
+                                                                  app.status.cget("text")))
+    check("상태 바 페이지 수도 갱신", app.file_info.cget("text").endswith("%d페이지" % (n0 + 2)),
+          app.file_info.cget("text"))
+    check("놓은 뒤 안내 지움", app._drop_ui is None and not t.find_withtag("dropmark")
+          and not app.canvas.find_withtag("dropui"))
+    app.undo()
+    pump(3)
+    check("Ctrl+Z 한 번 -> 넣기 전으로", len(app.doc) == n0)
+    c = app.canvas
+    lx, rx = c.winfo_rootx() + c.winfo_width() // 4, c.winfo_rootx() + c.winfo_width() * 3 // 4
+    my = c.winfo_rooty() + c.winfo_height() // 2
+    st.on_enter([d10, d2], rx, my)
+    wait(250)
+    check("페이지 화면 오른쪽 절반 = 페이지 추가 (두 칸 안내)", app._drop_ui is not None and app._drop_ui[0] == "add"
+          and len(c.find_withtag("dropui")) >= 8, app.status.cget("text"))
+    st.on_over(lx, my)
+    wait(200)
+    check("페이지 화면 왼쪽 절반 = 열기", app._drop_ui is not None and app._drop_ui[0] == "open",
+          app.status.cget("text"))
+    st.on_leave()
+    wait(250)
+    check("창 밖으로 나가면 안내 지움", app._drop_ui is None and not c.find_withtag("dropui"))
+    st.on_enter([d10, d2], rx, my)
+    st.on_drop(rx, my)
+    wait(600)
+    sel = app.selected_pages()
+    check("오른쪽에 놓기 -> 선택한 페이지 뒤에 이름 순(2, 10)", len(app.doc) == n0 + 3
+          and "Drop2 page 1" in app.doc[sel[0]].get_text() and "Drop10 page 1" in app.doc[sel[1]].get_text(),
+          "선택 %s, %s" % (sel, app.status.cget("text")))
+    # 모달 대화상자가 입력을 잡고 있으면 놓을 수 없음
+    d = tk.Toplevel(app)
+    d.geometry("200x100+50+50")
+    pump(2)
+    d.grab_set()
+    wait(250)
+    check("대화상자(grab) 중 -> 놓을 수 없음", not st.on_enter([d10], rx, my))
+    st.on_leave()
+    d.grab_release()
+    d.destroy()
+    wait(250)                   # '놓기 금지' 표시는 다음 살핌(최대 0.12초) 때 풀린다
+    check("대화상자 닫으면 다시 놓을 수 있음", not st.blocked)
+    # 윈도 기본 대화상자(메시지 상자)는 Tk grab 이 아니다 - 떠 있는 동안에도 놓기를 막는지
+    if sys.platform == "win32":
+        import ctypes
+        import threading
+        from ctypes import wintypes
+        seen = {}
+
+        def probe():
+            seen["modal"] = pe.jp_drop.native_modal()
+            seen["enter"] = st.on_enter([d10], rx, my)
+            seen["blocked"] = app._drop_blocked()
+            st.on_leave()
+
+        def closer():
+            time.sleep(0.8)
+            u32, pid, hs = ctypes.windll.user32, os.getpid(), []
+
+            @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+            def cb(h, _l):
+                p = wintypes.DWORD()
+                u32.GetWindowThreadProcessId(h, ctypes.byref(p))
+                b = ctypes.create_unicode_buffer(16)
+                u32.GetClassNameW(h, b, 16)
+                if p.value == pid and b.value == "#32770" and u32.IsWindowVisible(h):
+                    hs.append(h)
+                return True
+            u32.EnumWindows(cb, 0)
+            for h in hs:
+                u32.PostMessageW(h, 0x0010, 0, 0)               # WM_CLOSE
+        app.after(400, probe)
+        threading.Thread(target=closer, daemon=True).start()
+        app.tk.call("tk_messageBox", "-parent", str(app), "-title", "smoke", "-message", "drop guard")
+        wait(250)
+        check("윈도 메시지 상자 중 -> 놓을 수 없음, 닫으면 다시 됨", seen.get("modal") is True
+              and seen.get("enter") is False and seen.get("blocked") is True and not pe.jp_drop.native_modal()
+              and not st.blocked, str(seen))
+    # 왼쪽(열기)에 놓기: 저장하지 않은 변경이 있으면 묻고 연다
+    ANS["yesnocancel"] = False
+    del CALLS[:]
+    st.on_enter([d2], lx, my)
+    st.on_drop(lx, my)
+    wait(600)
+    check("왼쪽에 놓기 -> 저장 물은 뒤 그 파일 열기", app.path == d2 and len(app.doc) == 1
+          and "askyesnocancel" in CALLS, "%s %s" % (app.path, CALLS))
+    app.modified = False
+    app.open_path(SAMPLE, checked=True)
+    pump(3)
+    n0 = len(app.doc)
+    # 문서가 있을 때 도구 레일(페이지 목록 · 페이지 화면 밖) 위 -> 놓을 수 없음 (실수로 문서가 바뀌지 않게)
+    rail = app.rail
+    gx, gy = rail.winfo_rootx() + rail.winfo_width() // 2, rail.winfo_rooty() + rail.winfo_height() // 2
+    st.on_enter([d10], gx, gy)
+    wait(200)
+    check("도구 레일 위 -> 놓을 수 없음 (커서 금지 + 안내)", app._drop_ui is not None and app._drop_ui[0] == "none"
+          and st.on_over(gx, gy) is False and "놓을 수 없습니다" in app.status.cget("text"), str(app._drop_ui))
+    st.on_drop(gx, gy)
+    wait(400)
+    check("도구 레일에 놓으면 아무것도 안 바뀜", app.path == SAMPLE and len(app.doc) == n0)
+    # 레일 -> 페이지 목록으로 빠르게 옮겨 바로 놓기: Tk 쪽 살핌을 기다리지 않고 위치만으로 판단 (N-01)
+    t = app.tree
+    t.yview_moveto(0)
+    wait(200)
+    card = t._d[t.get_children()[0]]["card"]
+    px_, py_ = t.winfo_rootx() + t.winfo_width() // 2, t.winfo_rooty() + int(card[1] + card[3] * 0.75 - t.canvasy(0))
+    e1 = st.on_enter([d2], gx, gy)              # 들어오자마자 레일 위 = 처음부터 금지 커서
+    o1 = st.on_over(px_, py_)                   # 곧바로 목록 위 = 바로 허용
+    d1 = st.on_drop(px_, py_)
+    wait(600)
+    check("레일에서 목록으로 빠르게 옮겨 바로 놓기 -> 받음 (들어올 때부터 레일은 금지)", e1 is False and o1 is True
+          and d1 is True and len(app.doc) == n0 + 1 and "Drop2 page 1" in app.doc[1].get_text(),
+          "enter %s over %s drop %s, %d쪽" % (e1, o1, d1, len(app.doc)))
+    app.undo()
+    pump(3)
+    # 작업 파일과 PDF를 함께 목록에 놓으면 작업 파일은 빼고 넣는다는 안내 (N-02)
+    proj = os.path.join(TMP, "out" + pe.PROJ_EXT)
+    if os.path.isfile(proj):
+        st.on_enter([proj, d2], px_, py_)
+        wait(250)
+        s1 = app.status.cget("text")
+        st.on_drop(px_, py_)
+        wait(600)
+        check("작업 파일 + PDF를 목록에 놓기 -> PDF만, '작업 파일 1개 제외' 안내", len(app.doc) == n0 + 1
+              and "작업 파일 1개 제외" in s1 and "작업 파일 1개 제외" in app.status.cget("text") and app.path == SAMPLE,
+              "%s / %s" % (s1, app.status.cget("text")))
+        app.undo()
+        pump(3)
+    # 끄는 사이 파일이 없어짐 -> 예외 없이 '찾을 수 없음'
+    gone = os.path.join(TMP, "gone.pdf")
+    make_pdf(gone, 1, "Gone")
+    ne = len(CB_ERRORS)
+    st.on_enter([gone], rx, my)
+    wait(200)
+    os.remove(gone)
+    st.on_over(rx + 3, my)
+    wait(800)
+    check("끄는 사이 파일이 지워짐 -> 예외 없이 안내", len(CB_ERRORS) == ne and app._drop_ui is not None
+          and app._drop_ui[0] == "gone" and not c.find_withtag("dropui")
+          and "찾을 수 없습니다" in app.status.cget("text"), "%s 예외 %d" % (app._drop_ui, len(CB_ERRORS) - ne))
+    st.on_drop(rx + 3, my)
+    wait(400)
+    check("없어진 파일을 놓아도 그대로", len(app.doc) == n0 and app._drop_ui is None)
+    # 긴 목록에서: 반쯤 가려진 썸네일의 앞 자리 선도 보이는 곳에, 자동 스크롤은 끝에 깊이 · 오래 머물수록 빨리
+    app.insert_pdf_files([EXTRA, d10, EXTRA], len(app.doc))
+    pump(3)
+    t = app.tree
+    t.yview_moveto(0)
+    pump(2)
+    inc = float(t.cget("yscrollincrement") or 1)
+    card2 = t._d[t.get_children()[1]]["card"]
+    t.yview_scroll(int((card2[1] + card2[3] * 0.3) // inc), "units")
+    pump(2)
+    t.show_drop(1)
+    ys = [t.coords(i)[1] for i in t.find_withtag("dropmark") if t.type(i) == "line"]
+    top = t.canvasy(0)
+    check("반쯤 가려진 썸네일 앞 자리 선이 보이는 곳에", top > card2[1] and ys
+          and top <= ys[0] <= top + t.winfo_height(),
+          "선 %s, 보이는 범위 %.0f~%.0f, 카드 위 %.0f" % (ys, top, top + t.winfo_height(), card2[1]))
+    t.clear_drop()
+    t.yview_moveto(0.3)
+    pump(2)
+    a0 = t.canvasy(0)
+    t.drop_scroll(t.winfo_height() - 2)
+    slow = t.canvasy(0) - a0
+    a1 = t.canvasy(0)
+    t.drop_scroll(t.winfo_height() + 40, boost=5)
+    fast = t.canvasy(0) - a1
+    check("자동 스크롤: 깊이 · 오래 머물면 빨라짐", t.drop_scroll(t.winfo_height() // 2) is None
+          and 0 < slow < fast, "얕게 %.0fpx, 깊게+오래 %.0fpx" % (slow, fast))
+    t.yview_moveto(0)
+    app.undo()
+    pump(3)
+    # 이름 순 첫 파일이 깨졌으면 다음 파일을 연다
+    bad = os.path.join(TMP, "a1_broken.pdf")
+    with open(bad, "wb") as f:
+        f.write(b"%PDF-1.4 broken")
+    good = os.path.join(TMP, "a2_good.pdf")
+    make_pdf(good, 2, "Good")
+    k0 = len(CALLS)
+    st.on_enter([good, bad], lx, my)
+    st.on_drop(lx, my)
+    wait(700)
+    errs = [x for x in CALLS[k0:] if x == "ERROR-DIALOG"]
+    check("첫 파일이 깨졌으면 다음 파일을 연다 (오류 안내 1번)", app.path == good and len(app.doc) == 2
+          and len(errs) == 1, "%s %s" % (app.path, CALLS[k0:]))
+    CALLS[k0:] = [x for x in CALLS[k0:] if x != "ERROR-DIALOG"]          # 일부러 낸 오류 창은 최종 점검에서 뺀다
+    # 관리자 권한(WM_DROPFILES)에서 받지 않은 파일은 놓은 뒤 상태 바로 알린다
+    st.on_dropfiles([txt], rx, my)
+    wait(300)
+    check("WM_DROPFILES로 txt를 놓으면 상태 바 안내", "만 놓을 수 있습니다" in app.status.cget("text"),
+          app.status.cget("text"))
+    app.modified = False
+    app.open_path(SAMPLE, checked=True)
+    pump(3)
 
 
 # ---- 결과 -------------------------------------------------------------------
