@@ -1,6 +1,11 @@
 # -*- coding: utf-8 -*-
 """
-JP-PDF EDITOR  v2.0  -  설치 없이 쓰는 오프라인 PDF 편집기 (레이어 방식)
+JP-PDF EDITOR  v2.1  -  설치 없이 쓰는 오프라인 PDF 편집기 (레이어 방식)
+
+ v2.1 변경
+ * 탐색기에서 PDF·작업 파일을 창에 끌어다 놓아 열기 (메뉴 열기·Ctrl+O는 그대로)
+ * 문서를 편집하는 중에는 페이지 목록(파란 선 자리) · 페이지 화면 오른쪽 절반(선택한 페이지 뒤)에
+   놓아 페이지 추가, 왼쪽 절반은 열기. 여러 파일은 이름 순, Ctrl+Z 한 번으로 되돌림 (jp_drop.py)
 
  v2.0 변경 (화면 전면 개편, 편집 기능은 그대로)
  * "Clean Studio" 디자인: 흰 상단 명령 바 + 회색 바탕 위에 떠 있는 둥근 카드
@@ -57,7 +62,7 @@ import jp_manual        # 사용 설명서 창 (도움말 → 사용 설명서, 
 import jp_drop          # 탐색기에서 파일 끌어다 놓기 (Windows OLE)
 
 APP_TITLE = "JP-PDF EDITOR"
-APP_VERSION = "2.0.0"
+APP_VERSION = "2.1.0"
 PROJ_EXT = ".pdfedit"
 THUMB_W, THUMB_H = 124, 170     # 썸네일 최대 크기 (배율 100% 기준 px)
 THUMB_NARROW = (100, 138)       # 좁은 창(폭 1280 미만)의 썸네일 최대 크기
@@ -1165,7 +1170,8 @@ class PDFEditor(tk.Tk):
         messagebox.showinfo(
             "정보", "%s  v%s\n\n설치 없이 실행하는 오프라인 PDF 편집기\n"
                     "· 텍스트(페이지 위 바로 입력·굵기)/형광펜/도형/캡처 이미지 레이어 편집\n· 페이지 분할·병합·삭제·추가·순서 변경\n"
-                    "· v2.0 새 화면 (Clean Studio): 도구 레일·카드 패널, 도구 단축키 V·H·T·M·S\n\n"
+                    "· v2.0 새 화면 (Clean Studio): 도구 레일·카드 패널, 도구 단축키 V·H·T·M·S\n"
+                    "· v2.1 PDF 끌어다 놓기: 열기 · 페이지 추가\n\n"
                     "PDF 엔진: PyMuPDF" % (APP_TITLE, APP_VERSION), parent=self)
 
     def show_help(self, anchor=None, beside=False):
